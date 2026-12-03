@@ -71,7 +71,9 @@ export class AdvancedSupers {
         if (!front || b.traceShot([front.x,front.y+.31,front.z],[enemy.x,enemy.y+.72,enemy.z],true)?.t<.96) continue;
         if (b.damage(enemy,85,actor,[enemy.x,enemy.y+.83,enemy.z])) {
           effect.hit.add(enemy);
-          if (!enemy.isBoss && enemy.down<=0) b.stepActor(enemy,front.dx*.82,front.dz*.82);
+          if (!enemy.isBoss && !enemy.isGoat && !enemy.isHeli && !enemy.isSniper && !enemy.isRogueDrone && !enemy.car && (enemy.down??0)<=0) {
+            b.stepActor(enemy,front.dx*.82,front.dz*.82);
+          }
         }
       }
     }
@@ -104,7 +106,7 @@ export class AdvancedSupers {
     for (const enemy of enemies) {
       const joined=!sameLevel(enemy.x,x), end=[enemy.x-(joined?shift:0),enemy.y+.61,enemy.z];
       const dx=x-end[0], dz=z-enemy.z, d=Math.hypot(dx,dz);
-      if (enemy.isBoss || d>range || d<.64 || Math.abs(enemy.y-y)>1.95 || enemy.shield>0) continue;
+      if (enemy.isBoss || enemy.isGoat || enemy.isHeli || enemy.isSniper || enemy.isRogueDrone || enemy.car || d>range || d<.64 || Math.abs(enemy.y-y)>1.95 || enemy.shield>0) continue;
       if (joined && !stairRay(start,end) || b.traceShot(start,end,true)?.t<.96) continue;
       const impulse=(1-d/6.35)*6.5*dt/d;
       b.stepActor(enemy,dx*impulse,dz*impulse);
@@ -155,7 +157,7 @@ export class AdvancedSupers {
         b.burst([x,y+.03,z],actor.team,4,2.55);
       } else if (wall) {
         b.splat(wall,{actor,weapon:actor.weapon,power:.46,structureDamage:23});
-        if (!wall.train) b.damageMetro(start[0],start[1],start[2],.1,15);
+        if (!wall.train && wall.position) b.damageMetro(wall.position[0],wall.position[1],wall.position[2],.1,15);
       }
     }
     return true;

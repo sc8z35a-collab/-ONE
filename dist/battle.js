@@ -819,10 +819,10 @@ export class Battle {
           if (px*px+pz*pz<=r*r && (py<0?-py:py)<=ry && (!closest || t<closest.t)) closest={actor:target,t};
         }
       }
-    }
-    if (this.boss.active && zoneOf(this.boss.x)===zone) {
-      const t=this.bodyHit(start,end,this.boss,padding);
-      if (t!==null && (!closest || t<closest.t)) closest={actor:this.boss,t};
+      if (this.boss.active && zoneOf(this.boss.x)===zone) {
+        const t=this.bodyHit(start,end,this.boss,padding);
+        if (t!==null && (!closest || t<closest.t)) closest={actor:this.boss,t};
+      }
     }
     return closest;
   }
@@ -1444,13 +1444,14 @@ export class Battle {
         continue;
       }
       const lost=this.inkHit(enemy,damage*(1-.45*Math.min(1,gap/range)),actor,point);
-      if (lost && !enemy.isBoss && enemy.down<=0) {
+      if (lost && !enemy.isBoss && !enemy.isGoat && !enemy.isHeli && !enemy.isSniper && !enemy.isRogueDrone && !enemy.car && (enemy.down??0)<=0) {
         const flatGap=Math.max(.3,Math.hypot(delta[0],delta[2]));
         this.stepActor(enemy,delta[0]/flatGap*.95,delta[2]/flatGap*.95);
       }
     }
     const [fx,,fz]=forward(yaw), middle=[start[0]+fx*range*.55,start[1],start[2]+fz*range*.55];
     this.stage.damageArea(this,actor,middle[0],middle[1]-.6,middle[2],range*.55,damage*.6);
+    this.vehicles?.damageArea(middle[0],middle[1]-.6,middle[2],range*.55,damage*.6,actor);
     this.damageMetro(middle[0],middle[1],middle[2],range*.5,damage*.4);
     const floor=this.world.support(actor.x,actor.y,actor.z).y;
     this.abilities.rings.push({x:start[0],y:Math.max(floor,actor.y)+.05,z:start[2],r:range,team,until:this.clock+.46,span:.46,yaw,half});
@@ -1744,8 +1745,9 @@ export class Battle {
     const list=this.abilities.enemiesView?this.abilities.enemiesView(actor.team,start[0]):this.abilities.enemies(actor,start[0]);
     for (let i=0;i<list.length;i++) {
       const enemy=list[i];
-      if (enemy.down>0 || enemy.shield>0 || enemy.active===false) continue;
-      const cx=enemy.x-start[0], cy=enemy.y+(enemy.isBoss?2.2:enemy.swimming?.36:.9)-start[1], cz=enemy.z-start[2];
+      if ((enemy.down??0)>0 || (enemy.shield??0)>0 || enemy.active===false) continue;
+      const ey=enemy.isRogueDrone?0:enemy.isGoat?1.5:enemy.isHeli?1.05:enemy.isBoss?2.2:enemy.swimming?.36:.9;
+      const cx=enemy.x-start[0], cy=enemy.y+ey-start[1], cz=enemy.z-start[2];
       const gap=Math.sqrt(cx*cx+cy*cy+cz*cz);
       if (gap>reach || gap<.3) continue;
       const angle=Math.acos(clamp((cx*aim[0]+cy*aim[1]+cz*aim[2])/(gap*length),-1,1));
@@ -1766,8 +1768,9 @@ export class Battle {
     const invSpeed=1/speed, reach2=reach*reach, invReach=.1/reach;
     let best=-Infinity, wx=0, wy=0, wz=0;
     if (target) {
-      if (target.down<=0 && target.active!==false && target.shield<=0 && sameLevel(target.x,px)) {
-        const dx=target.x-px, dy=target.y+(target.isBoss?2.2:target.swimming?.36:.9)-py, dz=target.z-pz;
+      if ((target.down??0)<=0 && target.active!==false && (target.shield??0)<=0 && sameLevel(target.x,px)) {
+        const ty=target.isRogueDrone?0:target.isGoat?1.5:target.isHeli?1.05:target.isBoss?2.2:target.swimming?.36:.9;
+        const dx=target.x-px, dy=target.y+ty-py, dz=target.z-pz;
         const g2=dx*dx+dy*dy+dz*dz;
         if (g2<=reach2 && g2>=.0625) {
           const gap=Math.sqrt(g2), invGap=1/gap;
@@ -1782,8 +1785,9 @@ export class Battle {
       const enemies=this.abilities.enemiesView?this.abilities.enemiesView(shot.actor.team,px):this.abilities.enemies(shot.actor,px);
       for (let i=0;i<enemies.length;i++) {
         const enemy=enemies[i];
-        if (enemy.down>0 || enemy.active===false || enemy.shield>0) continue;
-        const dx=enemy.x-px, dy=enemy.y+(enemy.isBoss?2.2:enemy.swimming?.36:.9)-py, dz=enemy.z-pz;
+        if ((enemy.down??0)>0 || enemy.active===false || (enemy.shield??0)>0) continue;
+        const ey=enemy.isRogueDrone?0:enemy.isGoat?1.5:enemy.isHeli?1.05:enemy.isBoss?2.2:enemy.swimming?.36:.9;
+        const dx=enemy.x-px, dy=enemy.y+ey-py, dz=enemy.z-pz;
         const g2=dx*dx+dy*dy+dz*dz;
         if (g2>reach2 || g2<.0625) continue;
         const gap=Math.sqrt(g2), invGap=1/gap;
@@ -1799,8 +1803,21 @@ export class Battle {
     if (d<-1) d=-1; else if (d>1) d=1;
     const angle=Math.acos(d);
     if (angle<1e-4) return;
+    const sine=Math.sin(angle);
+    if (sine<1e-4) {
+      // Anti-parallel direction (angle ≈ π): steer via a deterministic unit orthogonal vector to avoid 0/0 NaN.
+      const step=Math.min(angle,turn*dt), cs=Math.cos(step), sn=Math.sin(step);
+      let ox=-uz, oy=0, oz=ux;
+      let oLen=Math.hypot(ox,oz);
+      if (oLen<1e-4) {ox=0; oy=uz; oz=-uy; oLen=Math.hypot(oy,oz) || 1;}
+      ox/=oLen; oy/=oLen; oz/=oLen;
+      vel[0]=(ux*cs+ox*sn)*speed;
+      vel[1]=(uy*cs+oy*sn)*speed;
+      vel[2]=(uz*cs+oz*sn)*speed;
+      return;
+    }
     const t=turn*dt/angle;
-    const tc=t<1?t:1, invSine=1/Math.sin(angle);
+    const tc=t<1?t:1, invSine=1/sine;
     const keep=Math.sin((1-tc)*angle)*invSine, steer=Math.sin(tc*angle)*invSine;
     vel[0]=(ux*keep+wx*steer)*speed;
     vel[1]=(uy*keep+wy*steer)*speed;

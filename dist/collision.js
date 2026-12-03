@@ -168,7 +168,7 @@ function castMeshInto(tree,sx,sy,sz,dx,dy,dz,limit,out) {
   return hit;
 }
 
-function shapeBoxAny(px,py,pz,dx,dy,dz) {
+function shapeBoxAny(px,py,pz,dx,dy,dz,limit=1) {
   let near=-Infinity, far=Infinity;
   if (dx>-EPS && dx<EPS) {
     if (px<-.5 || px>.5) return false;
@@ -199,13 +199,13 @@ function shapeBoxAny(px,py,pz,dx,dy,dz) {
   }
   if (near===-Infinity) return false;
   const t=near>=0?near:far;
-  return t>=0 && t<=1;
+  return t>=0 && t<=limit;
 }
 
-function castMeshAny(tree,sx,sy,sz,dx,dy,dz) {
-  if (nearBox6(sx,sy,sz,dx,dy,dz,tree.minX,tree.minY,tree.minZ,tree.maxX,tree.maxY,tree.maxZ,1,0)===Infinity) return false;
+function castMeshAny(tree,sx,sy,sz,dx,dy,dz,limit=1) {
+  if (nearBox6(sx,sy,sz,dx,dy,dz,tree.minX,tree.minY,tree.minZ,tree.maxX,tree.maxY,tree.maxZ,limit,0)===Infinity) return false;
   const tris=tree.triangles;
-  if (!tris) return castMeshAny(tree.left,sx,sy,sz,dx,dy,dz) || castMeshAny(tree.right,sx,sy,sz,dx,dy,dz);
+  if (!tris) return castMeshAny(tree.left,sx,sy,sz,dx,dy,dz,limit) || castMeshAny(tree.right,sx,sy,sz,dx,dy,dz,limit);
   for (let i=0;i<tris.length;i++) {
     const tri=tris[i];
     const px=dy*tri.e2z-dz*tri.e2y, py=dz*tri.e2x-dx*tri.e2z, pz=dx*tri.e2y-dy*tri.e2x;
@@ -219,7 +219,7 @@ function castMeshAny(tree,sx,sy,sz,dx,dy,dz) {
     const v=(dx*qx+dy*qy+dz*qz)*inv;
     if (v<-EPS || u+v>1+EPS) continue;
     const t=(tri.e2x*qx+tri.e2y*qy+tri.e2z*qz)*inv;
-    if (t>=0 && t<=1) return true;
+    if (t>=0 && t<=limit) return true;
   }
   return false;
 }
@@ -443,9 +443,9 @@ function castShapeIntoFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,limit,paddi
   return castShapeInto(shape,sx,sy,sz,dx,dy,dz,limit,padding,out);
 }
 
-function castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,rx1,ry1,rz1) {
+function castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,rx1,ry1,rz1,limit=1) {
   if (shape.disabled || ry1<shape.minY || ry0>shape.maxY || rx1<shape.minX || rx0>shape.maxX || rz1<shape.minZ || rz0>shape.maxZ) return false;
-  if (shape.isAA) return castAABoxAny(shape,sx,sy,sz,invDx,invDy,invDz);
+  if (shape.isAA) return castAABoxAny(shape,sx,sy,sz,invDx,invDy,invDz,limit);
   const ox=sx-shape.px, oy=sy-shape.py, oz=sz-shape.pz;
   const ax=shape.i0x*ox+shape.i0y*oy+shape.i0z*oz;
   const ay=shape.i1x*ox+shape.i1y*oy+shape.i1z*oz;
@@ -453,8 +453,8 @@ function castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,
   const vx=shape.i0x*dx+shape.i0y*dy+shape.i0z*dz;
   const vy=shape.i1x*dx+shape.i1y*dy+shape.i1z*dz;
   const vz=shape.i2x*dx+shape.i2y*dy+shape.i2z*dz;
-  return shape.isBox?shapeBoxAny(ax,ay,az,vx,vy,vz)
-    :castMeshAny(shape.tree??meshFor(shape.type),ax,ay,az,vx,vy,vz);
+  return shape.isBox?shapeBoxAny(ax,ay,az,vx,vy,vz,limit)
+    :castMeshAny(shape.tree??meshFor(shape.type),ax,ay,az,vx,vy,vz,limit);
 }
 
 export function castShape(shape,start,delta,limit=1,padding=0) {
@@ -538,7 +538,7 @@ export class Geometry {
     return new Geometry(bp);
   }
 
-  disableRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ) {
+  disableRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ,includeGround=false) {
     const shapes=this.shapes;
     if (!shapes.length) return 0;
     let disabled=0;
@@ -547,7 +547,7 @@ export class Geometry {
       for (let i=0;i<shapes.length;i++) {
         const sh=shapes[i];
         if ((dis && dis[sh.id]) || sh.zone!==zoneIndex) continue;
-        if (sh.kind===0 || sh.kind===1 || sh.kind===5 || sh.kind===22 || sh.kind===27) continue;
+        if (!includeGround && (sh.kind===0 || sh.kind===1 || sh.kind===5 || sh.kind===22 || sh.kind===27)) continue;
         if (sh.px>=minX && sh.px<=maxX && sh.py>=minY && sh.py<=maxY && sh.pz>=minZ && sh.pz<=maxZ) {
           if (!dis) dis=this._disabled=new Uint8Array(shapes.length);
           dis[sh.id]=1;
@@ -559,13 +559,20 @@ export class Geometry {
     for (let i=0;i<shapes.length;i++) {
       const sh=shapes[i];
       if (sh.disabled || sh.zone!==zoneIndex) continue;
-      if (sh.kind===0 || sh.kind===1 || sh.kind===5 || sh.kind===22 || sh.kind===27) continue;
+      if (!includeGround && (sh.kind===0 || sh.kind===1 || sh.kind===5 || sh.kind===22 || sh.kind===27)) continue;
       if (sh.px>=minX && sh.px<=maxX && sh.py>=minY && sh.py<=maxY && sh.pz>=minZ && sh.pz<=maxZ) {
         sh.disabled=true;
         disabled++;
       }
     }
     return disabled;
+  }
+
+  resetDisabled() {
+    if (this._disabled) this._disabled.fill(0);
+    if (!this._visited) {
+      for (let i=0;i<this.shapes.length;i++) this.shapes[i].disabled=false;
+    }
   }
 
   track(renderer) {
@@ -713,17 +720,18 @@ export class Geometry {
   }
 
   // Zero-allocation boolean ray query with grid0MaxY ceiling reject, single-cell fast-path, and first-hit exit.
-  traceAny(sx,sy,sz,ex,ey,ez) {
+  traceAny(sx,sy,sz,ex,ey,ez,limit=1) {
     const dx=ex-sx, dy=ey-sy, dz=ez-sz;
+    const lx=sx+dx*limit, ly=sy+dy*limit, lz=sz+dz*limit;
     const invDx=(dx>-EPS && dx<EPS)?0:1/dx;
     const invDy=(dy>-EPS && dy<EPS)?0:1/dy;
     const invDz=(dz>-EPS && dz<EPS)?0:1/dz;
     const zone=zoneOf(sx);
-    const rx0=(sx<ex?sx:ex)-EPS, rx1=(sx>ex?sx:ex)+EPS;
-    const ry0=(sy<ey?sy:ey)-EPS, ry1=(sy>ey?sy:ey)+EPS;
-    const rz0=(sz<ez?sz:ez)-EPS, rz1=(sz>ez?sz:ez)+EPS;
+    const rx0=(sx<lx?sx:lx)-EPS, rx1=(sx>lx?sx:lx)+EPS;
+    const ry0=(sy<ly?sy:ly)-EPS, ry1=(sy>ly?sy:ly)+EPS;
+    const rz0=(sz<lz?sz:lz)-EPS, rz1=(sz>lz?sz:lz)+EPS;
     let x=Math.floor(sx*INV_CELL), z=Math.floor(sz*INV_CELL);
-    const exCell=Math.floor(ex*INV_CELL), ezCell=Math.floor(ez*INV_CELL);
+    const exCell=Math.floor(lx*INV_CELL), ezCell=Math.floor(lz*INV_CELL);
     const grid0=this.grid0, grid0MaxY=this.grid0MaxY, grid1=this.grid1, grid=this.grid;
     const vis=this._visited, dis=this._disabled;
     if (x===exCell && z===ezCell) {
@@ -743,7 +751,7 @@ export class Geometry {
         const shape=candidates[i];
         if (ry0>shape.maxY || ry1<shape.minY || rx1<shape.minX || rx0>shape.maxX || rz1<shape.minZ || rz0>shape.maxZ) continue;
         if ((dis && dis[shape.id]) || shape.disabled || shape.zone!==zone) continue;
-        if (shape.isAA ? castAABoxAny(shape,sx,sy,sz,invDx,invDy,invDz) : castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,rx1,ry1,rz1)) return true;
+        if (shape.isAA ? castAABoxAny(shape,sx,sy,sz,invDx,invDy,invDz,limit) : castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,rx1,ry1,rz1,limit)) return true;
       }
       return false;
     }
@@ -775,9 +783,9 @@ export class Geometry {
           if (shape.visited===mark) continue;
           shape.visited=mark;
         }
-        if (shape.isAA ? castAABoxAny(shape,sx,sy,sz,invDx,invDy,invDz) : castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,rx1,ry1,rz1)) return true;
+        if (shape.isAA ? castAABoxAny(shape,sx,sy,sz,invDx,invDy,invDz,limit) : castShapeAnyFast(shape,sx,sy,sz,dx,dy,dz,invDx,invDy,invDz,rx0,ry0,rz0,rx1,ry1,rz1,limit)) return true;
       }
-      if ((nx<nz?nx:nz)>1) break;
+      if ((nx<nz?nx:nz)>limit) break;
       if (nx<=nz) {x+=stepX;nx+=tDeltaX;}
       else {z+=stepZ;nz+=tDeltaZ;}
     }

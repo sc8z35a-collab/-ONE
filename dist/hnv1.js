@@ -512,9 +512,9 @@ export class HNV1 {
     }
 
     // 3) GOD OF DESTRUCTION GOAT 16-TENTACLE TELEGRAPH AVOIDANCE
-    if (level===0 && h.goat?.active && h.goat.cast && !h.goat.cast.done) {
+    if (level===0 && h.goat?.active && h.goat.cast && (!h.goat.cast.done || h.goat.cast.kind==='gravity' || h.goat.cast.kind==='meteor')) {
       const cast=h.goat.cast;
-      let cx=cast.x, cz=cast.z, safeR=(cast.radius??14)+2.2;
+      let cx=cast.x??h.goat.x, cz=cast.z??h.goat.z, safeR=(cast.radius??14)+2.2, imminent=(cast.at-b.clock)<1.2;
       if (cast.kind==='smash' && cast.points?.length) {
         let bestD=Infinity;
         for (let i=0;i<cast.points.length;i++) {
@@ -522,9 +522,31 @@ export class HNV1 {
           if (pd<bestD) {bestD=pd; cx=pt[0]; cz=pt[2];}
         }
         safeR=4.8;
+      } else if (cast.kind==='gravity') {
+        cx=cast.wx??h.goat.x;
+        cz=cast.wz??h.goat.z;
+        safeR=(cast.radius??16)+2.0;
+        imminent=!cast.imploded && (cast.at-b.clock)<1.4;
+      } else if (cast.kind==='meteor' && cast.meteors?.length) {
+        let bestD=Infinity, bestR=4.8;
+        for (let i=0;i<cast.meteors.length;i++) {
+          const mt=cast.meteors[i];
+          if (mt.hit) continue;
+          const pd=Math.hypot(actor.x-mt.x,actor.z-mt.z);
+          if (pd<bestD) {bestD=pd; cx=mt.x; cz=mt.z; bestR=(mt.r??4.2)+1.4; imminent=(mt.impactAt-b.clock)<1.4;}
+        }
+        if (bestD===Infinity) imminent=false;
+        safeR=bestR;
+      } else if (cast.kind==='lightning' && cast.bolts?.length) {
+        let bestD=Infinity;
+        for (let i=0;i<cast.bolts.length;i++) {
+          const bt=cast.bolts[i], pd=Math.hypot(actor.x-bt[0],actor.z-bt[2]);
+          if (pd<bestD) {bestD=pd; cx=bt[0]; cz=bt[2];}
+        }
+        safeR=5.2;
       }
       const dx=actor.x-cx, dz=actor.z-cz, d=Math.hypot(dx,dz);
-      if (d<safeR && (cast.at-b.clock)<1.2) {
+      if (imminent && d<safeR) {
         const inv=1/Math.max(.1,d);
         const sideX=-dz*inv*m.strafeDir, sideZ=dx*inv*m.strafeDir;
         const escapeX=actor.x+(dx*inv*.82+sideX*.45)*5.5;

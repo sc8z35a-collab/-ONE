@@ -435,11 +435,12 @@ export class World {
   }
 
   disableSolid(raw) {
+    const idx=raw?._idx ?? this._solidBoxes?.get(raw)?.idx;
     if (this._boxes) {
-      const idx=raw?._idx;
       if (idx>=0) {
         if (!this._solidDisabled) this._solidDisabled=new Uint8Array(this.solids.length);
         this._solidDisabled[idx]=1;
+        if (!this._blueprintId && this._boxes[idx]) this._boxes[idx].disabled=true;
         this._solidsVersion++;
       }
       return;
@@ -448,10 +449,20 @@ export class World {
     if (box) {box.disabled=true;this._solidsVersion++;}
   }
 
-  disableRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ) {
-    const disabled=this.geometry?.disableRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ)??0;
+  disableRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ,includeGround=false) {
+    const disabled=this.geometry?.disableRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ,includeGround)??0;
     if (disabled) this._solidsVersion++;
     return disabled;
+  }
+
+  resetDynamicState() {
+    if (this._solidDisabled) this._solidDisabled.fill(0);
+    if (!this._blueprintId && this._boxes) {
+      for (let i=0;i<this._boxes.length;i++) this._boxes[i].disabled=false;
+    }
+    this.geometry?.resetDisabled?.();
+    this._solidsVersion++;
+    this.r?.restoreStaticRegions?.();
   }
 
   indexSolids() {
@@ -465,6 +476,7 @@ export class World {
     const grid0=this.grid0, grid1=this.grid1, grid=this.collisionGrid;
     for (let i=0;i<this.solids.length;i++) {
       const raw=this.solids[i];
+      raw._idx=i;
       const x0=raw.min[0], y0=raw.min[1], z0=raw.min[2];
       const x1=raw.max[0], y1=raw.max[1], z1=raw.max[2];
       const box={idx:i,x0,y0,z0,x1,y1,z1,ray:raw.ray,paintLayer:raw.paintLayer,disabled:false,_seen:0};
@@ -853,11 +865,15 @@ export class World {
   }
 
   // Zero-allocation boolean visibility ray test against static world geometry & city boundary.
-  traceExactAny(sx,sy,sz,ex,ey,ez) {
-    if (this.geometry.traceAny(sx,sy,sz,ex,ey,ez)) return true;
+  traceExactAny(sx,sy,sz,ex,ey,ez,limit=1) {
+    if (this.geometry.traceAny(sx,sy,sz,ex,ey,ez,limit)) return true;
     if (zoneOf(sx)===0) {
       const r2=CITY_RADIUS*CITY_RADIUS;
-      if (sx*sx+sz*sz>r2 || ex*ex+ez*ez>r2) return cityExit([sx,sy,sz],[ex,ey,ez],0)!==null;
+      const lx=sx+(ex-sx)*limit, lz=sz+(ez-sz)*limit;
+      if (sx*sx+sz*sz>r2 || lx*lx+lz*lz>r2) {
+        const edge=cityExit([sx,sy,sz],[ex,ey,ez],0);
+        return edge!==null && edge<=limit;
+      }
     }
     return false;
   }

@@ -3,6 +3,19 @@ import {AVATAR_FIELDS} from '../dist/cloud-view.js';
 
 const q=n=>Math.round(n*100)/100;
 const v=p=>[q(p[0]),q(p[1]),q(p[2])];
+const v8=p=>p.length>=8?[q(p[0]),q(p[1]),q(p[2]),q(p[3]),q(p[4]),q(p[5]),q(p[6]),q(p[7])]:v(p);
+function cloneVal(val) {
+  if (val===null || typeof val!=='object') return val;
+  if (Array.isArray(val)) {
+    const n=val.length, out=new Array(n);
+    for (let i=0;i<n;i++) out[i]=cloneVal(val[i]);
+    return out;
+  }
+  if (ArrayBuffer.isView(val)) return Array.from(val);
+  const out={};
+  for (const k in val) if (Object.hasOwn(val,k)) out[k]=cloneVal(val[k]);
+  return out;
+}
 const dropView=d=>{
   const p=d.p, vv=d.v;
   return [q(p[0]),q(p[1]),q(p[2]),q(d.size),q(d.life/d.max),d.team,q(vv[0]),q(vv[1]),q(vv[2]),q(d.life)];
@@ -34,7 +47,7 @@ const actorView=(a,close=true)=>{
     const op=AVATAR_OPS[i];
     if (op===0) {
       const val=a[AVATAR_FIELDS[i]];
-      row[i]=typeof val==='number'?q(val):val;
+      row[i]=typeof val==='number'?q(val):(val && typeof val==='object'?cloneVal(val):val);
     } else if (op===1) {
       const val=a[AVATAR_FIELDS[i]];
       row[i]=typeof val==='number'?cutFloor(val):val;
@@ -53,7 +66,7 @@ const actorView=(a,close=true)=>{
         case 10: row[i]=!!a.slam; break;
         case 11: row[i]=!!a.beaming; break;
         case 12: row[i]=q(a.bodyYaw??a.yaw); break;
-        case 13: row[i]=close && a.feet?v(a.feet):null; break;
+        case 13: row[i]=close && a.feet?v8(a.feet):null; break;
         case 14: row[i]=!!a.cloneOf; break;
         case 15: row[i]=q(a.brace??0); break;
         case 16: row[i]=q(a.peek??0); break;
@@ -72,10 +85,10 @@ function railView(rail,marks) {
     const k=railKeys[i], val=t[k];
     row[k]=typeof val==='number' && k!=='doorOpen' && k!=='wait'?q(val):val;
   }
-  row.marks=marks?t.marks.slice(-26):[];
-  row.windows=t.windows??{};
+  row.marks=marks?t.marks.slice(-26).map(cloneVal):[];
+  row.windows=t.windows?{...t.windows}:{};
   return {train:row,time:rail.time,integrity:q(rail.integrity),alert:rail.alert,alertUntil:q(rail.alertUntil),
-    section:rail.section,connection:rail.connection};
+    section:rail.section,connection:rail.connection?cloneVal(rail.connection):null};
 }
 
 export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
@@ -95,7 +108,7 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
     bossAttacks=new Array(boss.attacks.length);
     for (let i=0;i<boss.attacks.length;i++) {
       const {hit,...attack}=boss.attacks[i];
-      bossAttacks[i]=attack;
+      bossAttacks[i]=cloneVal(attack);
     }
   }
   const liveRaiders=raiders.live();
@@ -124,8 +137,8 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
   for (let i=0;i<b.inkImpacts.length;i++) {
     const hit=b.inkImpacts[i];
     if (nearby(hit.p[0])) {
-      const p=hit.p;
-      inkImpacts.push([q(p[0]),q(p[1]),q(p[2]),hit.team,q(hit.at),hit.normal,hit.kind??0]);
+      const p=hit.p, n=hit.normal;
+      inkImpacts.push([q(p[0]),q(p[1]),q(p[2]),hit.team,q(hit.at),n?[n[0],n[1],n[2]]:n,hit.kind??0]);
     }
   }
   const subItems=[];
@@ -134,7 +147,7 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
     const raw=srcSub[i];
     if (!nearby(raw.p[0])) continue;
     const {owner,v:velocity,...item}=raw;
-    subItems.push({...item,p:v(raw.p),owner:{team:owner.team}});
+    subItems.push({...cloneVal(item),p:v(raw.p),owner:{team:owner.team}});
   }
   const decals=[];
   for (let i=b.decals.length-1;i>=0 && decals.length<220;i--) {
@@ -155,7 +168,7 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
     } else ok=nearby(e.x);
     if (!ok) continue;
     effects.push({
-      id:e.id,x:q(e.x),y:e.y,z:q(e.z),age:q(e.age),actor:{team:e.actor.team},lanes:e.lanes,
+      id:e.id,x:q(e.x),y:e.y,z:q(e.z),age:q(e.age),actor:{team:e.actor.team},lanes:e.lanes?e.lanes.map(cloneVal):undefined,
       burst:e.burst,a:e.a?v(e.a):null,b:e.b?v(e.b):null
     });
   }
@@ -168,7 +181,7 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
   const rings=[];
   for (let i=a.rings.length-1;i>=0 && rings.length<38;i--) {
     const r=a.rings[i];
-    if (nearby(r.x)) rings.push(r);
+    if (nearby(r.x)) rings.push(cloneVal(r));
   }
   if (rings.length>1) rings.reverse();
   return {
@@ -176,7 +189,7 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
     clock:b.clock,elapsed:q(b.elapsed),left:b.unlimited?null:b.left,countdown:b.countdown,finished:b.finished,watching:b.watching,
     actors,transit:railView(b.transit,nearby(b.transit.line.center)),metro:railView(b.metro,nearby(b.metro.line.center)),
     boss:{active:boss.active,spawned:boss.spawned,phase:boss.phase,hp:q(boss.hp),maxHp:boss.maxHp,alert:boss.alert,
-      alertUntil:q(boss.alertUntil),x:q(boss.x),y:q(boss.y),z:q(boss.z),vx:q(boss.vx),vz:q(boss.vz),yaw:q(boss.yaw),steps:q(boss.steps??0),poseBank:q(boss.poseBank??0),cast:bossNear?boss.cast:null,
+      alertUntil:q(boss.alertUntil),x:q(boss.x),y:q(boss.y),z:q(boss.z),vx:q(boss.vx),vz:q(boss.vz),yaw:q(boss.yaw),steps:q(boss.steps??0),poseBank:q(boss.poseBank??0),cast:bossNear && boss.cast?cloneVal(boss.cast):null,
       attacks:bossAttacks},
     raiders:{next:q(raiders.next),wave:raiders.wave,alert:raiders.alert,alertUntil:q(raiders.alertUntil),members:raiderMembers},
     hazards:b.hazards?b.hazards.snapshot(zone,mergeStairs):null,
@@ -187,10 +200,10 @@ export function frameOf(b,zone,fullInk,sounds,mergeStairs=false) {
     stage:b.stage.snapshot(),
     dynStage:b.dynamicStage?b.dynamicStage.snapshot():null,
     underBossDepth:q(b.fluid?.underBossDepth ?? 0),
-    rings,events:b.events,
+    rings,events:b.events.map(e=>({...e})),
     chip:{x:b.chip.x,y:b.chip.y,z:b.chip.z,yaw:b.chip.yaw,owner:!!b.chip.owner},
-    zone,fullInk,count:b.paint.count,bossCount:b.paint.bossCount??0,total:b.paint.total,
-    zoneCount:b.paint.zoneCount,zoneBossCount:b.paint.zoneBossCount??[0,0,0,0],zoneTotal:b.paint.zoneTotal,sounds,
+    zone,fullInk,count:[b.paint.count[0],b.paint.count[1]],bossCount:b.paint.bossCount??0,total:b.paint.total,
+    zoneCount:b.paint.zoneCount.map(z=>[z[0],z[1]]),zoneBossCount:b.paint.zoneBossCount?Array.from(b.paint.zoneBossCount):[0,0,0,0],zoneTotal:b.paint.zoneTotal?Array.from(b.paint.zoneTotal):[0,0,0,0],sounds,
     merged:mergeStairs
   };
 }

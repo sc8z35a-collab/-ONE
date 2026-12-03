@@ -564,8 +564,14 @@ export class Transit {
     if (precise) {
       const pad=clearance+.25;
       if (!rayBox(local,delta,{min:[-9.6-pad,-.25-pad,-2.0-pad],max:[9.6+pad,5.45+pad,2.0+pad]})) return null;
-      if (!this.posedTrain || this.posedTrain.time!==this.time || this.posedTrain.train!==t || this.posedTrain.doorOpen!==t.doorOpen) {
-        this.posedTrain={time:this.time,train:t,doorOpen:t.doorOpen,shapes:collectShapes(r=>this.draw(r))};
+      let winSig=0;
+      if (t.windows) {
+        for (const k in t.windows) if (Object.hasOwn(t.windows,k)) winSig=(winSig*31+(t.windows[k]>=WINDOW_BREAK?2:t.windows[k]>0?1:0))|0;
+      }
+      const pt=this.posedTrain;
+      if (!pt || pt.time!==this.time || pt.train!==t || pt.x!==t.x || pt.lateral!==t.lateral ||
+          pt.yaw!==t.yaw || pt.roll!==t.roll || pt.lift!==t.lift || pt.doorOpen!==t.doorOpen || pt.winSig!==winSig) {
+        this.posedTrain={time:this.time,train:t,x:t.x,lateral:t.lateral,yaw:t.yaw,roll:t.roll,lift:t.lift,doorOpen:t.doorOpen,winSig,shapes:collectShapes(r=>this.draw(r))};
       }
       const hit=traceShapes(this.posedTrain.shapes,start,end,clearance);
       return hit?{...hit,train:this,local:pose.local(hit.position),localNormal:pose.basis.map(axis=>dot(axis,hit.normal))}:null;

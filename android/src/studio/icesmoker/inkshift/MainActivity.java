@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private static final String ENTRY = "https://" + HOST + "/index.html";
     private static final String SERVER_SETTINGS = "https://" + HOST + "/__cloud_server";
     private static final String SERVER_PREFERENCE = "inkshift-cloud-origin";
-    private static final Pattern ASSET_PATH = Pattern.compile("/[a-zA-Z0-9][a-zA-Z0-9._-]*");
+    private static final Pattern ASSET_PATH = Pattern.compile("(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)+");
     private WebView game;
     private volatile String cloudOrigin;
     private volatile boolean cloudActive;
@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
 
     private void loadGame(boolean cloud) {
         cloudActive = cloud && cloudOrigin != null;
+        if (game == null) return;
         game.stopLoading();
         game.loadUrl(cloudActive ? cloudOrigin + "/" : ENTRY);
     }
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseServer() {
+        if (isFinishing() || isDestroyed()) return;
         EditText field = new EditText(this);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -162,11 +164,15 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (game == null) {
+            finish();
+            return;
+        }
         game.evaluateJavascript(
                 "(function(){if(!document.querySelector('#game.in-battle'))return false;"
                 + "document.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'}));return true;})()",
                 handled -> {
-                    if (!"true".equals(handled)) finish();
+                    if (!"true".equals(handled) && !isFinishing() && !isDestroyed()) finish();
                 });
     }
 
@@ -201,6 +207,7 @@ public final class MainActivity extends Activity {
 
         private void reportUnavailable(Uri url) {
             if (!cloudActive || !isCloudOrigin(url)) return;
+            if (isFinishing() || isDestroyed()) return;
             loadGame(false);
             new AlertDialog.Builder(MainActivity.this)
                     .setTitle("Cloudflare接続エラー")
@@ -256,6 +263,7 @@ public final class MainActivity extends Activity {
         if (path.endsWith(".webmanifest")) return "application/manifest+json";
         if (path.endsWith(".svg")) return "image/svg+xml";
         if (path.endsWith(".png")) return "image/png";
+        if (path.endsWith(".webp")) return "image/webp";
         return "application/octet-stream";
     }
 }

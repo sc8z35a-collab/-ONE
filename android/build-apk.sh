@@ -17,6 +17,9 @@ cp "$root/dist/mark-192.png" "$temp/res/drawable-nodpi/inkshift_mark.png"
 for asset in "$root"/dist/*.{html,css,js,json,png,svg,webmanifest}; do
     if [[ -f "$asset" ]]; then cp "$asset" "$temp/assets/web/"; fi
 done
+if [[ -d "$root/dist/textures" ]]; then
+    cp -R "$root/dist/textures" "$temp/assets/web/textures"
+fi
 
 "${ANDROID_AAPT2:-$tools/aapt2}" compile --dir "$temp/res" -o "$temp/resources.zip"
 "${ANDROID_AAPT2:-$tools/aapt2}" link -o "$temp/resources.apk" \

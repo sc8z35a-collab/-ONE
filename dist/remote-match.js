@@ -13,6 +13,7 @@ import {clamp} from './render.js';
 import {Transit} from './transit.js';
 import {shotWeaponById,weaponById} from './weapons.js';
 import {Subweapons} from './subweapons.js';
+import {Vehicles} from './vehicles.js';
 
 const PATH='/api/inkshift', BUTTONS=['press','jump','super','drone','use','cycle','sub','co','pshield'];
 const MOVEMENT=['x','y','z','steps','yaw','pitch','bodyYaw','poseBank','brace','peek','readyPose','flare'];
@@ -94,6 +95,7 @@ function makeScene(world,paint,frame) {
   b.boss=new Boss(b);
   b.raiders=new Raiders(b);
   b.hazards=new Hazards(b);
+  b.vehicles=new Vehicles(b);
   return b;
 }
 
@@ -398,6 +400,7 @@ export class RemoteMatch {
       }
       copyMotion(rail.train,train,TRAIN_MOTION,this.motions,snap || Math.abs(rail.train.x-(train.x??rail.train.x))>12);
       rail.cabinGlassAt=null;
+      rail.posedTrain=null;
     }
     copyMotion(b.boss,f.boss,['x','y','z','vx','vz','yaw','steps','poseBank'],this.motions,
       snap || 'active' in f.boss && b.boss.active!==f.boss.active);
@@ -503,7 +506,7 @@ export class RemoteMatch {
   predict(now,dt) {
     const b=this.scene, p=b?.player, row=this.serverPlayer;
     if (this.predictionOff || !p || !row) return;
-    const live=!this.paused && !this.awaitingFrame && !(b.countdown>0) && !b.finished && !(row.down>0) && !row.ride && !row.lift && !row.slam;
+    const live=!this.paused && !this.awaitingFrame && !(b.countdown>0) && !b.finished && !(row.down>0) && !row.ride && !row.lift && !row.slam && !row.inCar;
     if (!live) {
       if (this.shadow) this.resetPrediction();
       return;

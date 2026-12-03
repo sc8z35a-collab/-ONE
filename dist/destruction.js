@@ -118,7 +118,15 @@ export class DestructionPhysics {
   }
 
   reset() {
-    for (const s of this.structures) {
+    let removedStage=false;
+    for (let i=this.structures.length-1;i>=0;i--) {
+      const s=this.structures[i];
+      if (typeof s.id==='string' && s.id.startsWith('stage-')) {
+        this.structures.splice(i,1);
+        this.byId.delete(s.id);
+        removedStage=true;
+        continue;
+      }
       s.hp=s.maxHp;
       s.saturation=0;
       s.state='intact';
@@ -136,6 +144,11 @@ export class DestructionPhysics {
       for (const ob of s.obstacles) ob.disabled=false;
       for (const so of s.solids) so.disabled=false;
     }
+    if (removedStage) {
+      this._grid.clear();
+      for (let i=0;i<this.structures.length;i++) this._indexStructure(this.structures[i]);
+    }
+    this.world?.resetDynamicState?.();
     this._collapsing.length=0;
     this._drawList.length=0;
     this.chunks.length=0;
@@ -145,6 +158,99 @@ export class DestructionPhysics {
     this.collapsedBuildings=0;
     this.collapsedObjects=0;
     this.clock=0;
+    this._rngState=0x51a7c0de;
+  }
+
+  collapseById(id,hitX,hitY,hitZ,fx=0,fy=2,fz=0,team=0) {
+    const s=this.byId.get(id);
+    if (!s || s.state==='destroyed' || s.state==='collapsing') return null;
+    s.hp=0;
+    s.saturation=1;
+    s.stainTeam=team===2||team===-1?2:team===1?1:0;
+    s.stainRatio=1;
+    s.lastHitAt=this.clock;
+    this._beginCollapse(s,hitX??s.x,hitY??s.y,hitZ??s.z,fx,fy,fz,team);
+    return s;
+  }
+
+  snapshot() {
+    const out=[];
+    for (let i=0;i<this.structures.length;i++) {
+      const s=this.structures[i];
+      if (s.state==='intact' && s.hp>=s.maxHp) continue;
+      if (typeof s.id==='string' && s.id.startsWith('stage-')) continue;
+      out.push([
+        '__dest__',s.id,
+        Math.round(s.hp*100)/100,s.state,s.stainTeam,
+        Math.round(s.tiltAngle*1000)/1000,
+        Math.round(s.tiltAxisX*1000)/1000,
+        Math.round(s.tiltAxisZ*1000)/1000,
+        Math.round(s.sink*100)/100
+      ]);
+    }
+    return out;
+  }
+
+  restore(rows=[]) {
+    const bySnap=new Map();
+    for (const row of rows) if (row && row[0]==='__dest__') bySnap.set(row[1],row);
+    const hasNonIntact=this.structures.some(s=>!(typeof s.id==='string' && s.id.startsWith('stage-')) && (s.state!=='intact' || s.hp<s.maxHp));
+    if (bySnap.size===0 && hasNonIntact) {
+      this.reset();
+      return;
+    }
+    this._collapsing.length=0;
+    this._drawList.length=0;
+    this.destroyedCount=0;
+    this.collapsedBuildings=0;
+    this.collapsedObjects=0;
+    for (let i=0;i<this.structures.length;i++) {
+      const s=this.structures[i];
+      if (typeof s.id==='string' && s.id.startsWith('stage-')) continue;
+      const row=bySnap.get(s.id);
+      if (!row) {
+        if (s.state!=='intact' || s.hp<s.maxHp) {
+          s.hp=s.maxHp; s.state='intact'; s.saturation=0; s.stainTeam=-1; s.stainRatio=0;
+          s.tiltAngle=0; s.tiltVel=0; s.sink=0; s.sinkVel=0; s.staticHidden=false; s._inDraw=false;
+        }
+        continue;
+      }
+      const [, ,hp,state,stainTeam,tiltAngle,tiltAxisX,tiltAxisZ,sink]=row;
+      s.hp=Number.isFinite(hp)?hp:0;
+      s.state=state||'intact';
+      s.stainTeam=stainTeam??-1;
+      s.stainRatio=s.maxHp>0?clamp((s.maxHp-s.hp)/(s.maxHp*0.75),0,1):1;
+      s.tiltAngle=tiltAngle??0;
+      s.tiltAxisX=tiltAxisX??1;
+      s.tiltAxisZ=tiltAxisZ??0;
+      s.sink=sink??0;
+      s._inDraw=false;
+      if (s.state==='cracked' || s.state==='collapsing') this._trackDraw(s);
+      if (s.state==='collapsing') {
+        this._collapsing.push(s);
+        if (!s.staticHidden) {s.staticHidden=true;this.pendingHide.push(s);}
+      } else if (s.state==='destroyed') {
+        this.destroyedCount++;
+        if (s.kind==='building' || s.kind==='shop') this.collapsedBuildings++;
+        else this.collapsedObjects++;
+        for (const ob of s.obstacles) {ob.disabled=true;this.world?.disableSolid?.(ob);}
+        for (const so of s.solids) {so.disabled=true;this.world?.disableSolid?.(so);}
+        const rotSpan=Math.sqrt(s.w*s.w+s.d*s.d)*.52+0.35;
+        this.world?.disableRegion?.(s.zone,s.x-rotSpan,s.x+rotSpan,s.minY,s.maxY+1.5,s.z-rotSpan,s.z+rotSpan);
+        if (!s.staticHidden) {s.staticHidden=true;this.pendingHide.push(s);}
+      }
+    }
+    if (this.world?.r) this.flushRendererHides(this.world.r);
+  }
+
+  replayHides(r) {
+    if (!r?.hideStaticRegion) return;
+    for (let i=0;i<this.structures.length;i++) {
+      const s=this.structures[i];
+      if (!s.staticHidden || (typeof s.id==='string' && s.id.startsWith('stage-'))) continue;
+      const rotSpan=Math.sqrt(s.w*s.w+s.d*s.d)*.52+0.35;
+      r.hideStaticRegion(s.zone,s.x-rotSpan,s.x+rotSpan,s.minY,s.maxY+1.5,s.z-rotSpan,s.z+rotSpan);
+    }
   }
 
   // Test if world ray segment [from -> to] hits any intact/cracked destructible structure via O(cells) spatial grid.
@@ -215,7 +321,7 @@ export class DestructionPhysics {
   _spawnDebrisBurst(s,hitX,hitY,hitZ,fx,fy,fz,team,count,scaleMul=1) {
     const teamTint=TEAM_TINTS[team===2||team===-1?2:team===1?1:0];
     const maxTotalChunks=180;
-    const n=Math.min(count,Math.max(2,maxTotalChunks-this.chunks.length));
+    const n=Math.min(count,Math.max(0,maxTotalChunks-this.chunks.length));
     for (let i=0;i<n;i++) {
       const rx=(this._rand()-.5)*s.w*.75;
       const ry=(this._rand()-.3)*s.h*.55;

@@ -51,7 +51,18 @@ function savedTactics(state) {
 const FILM_SCALE=65535/.105;
 
 function reference(b,a) {
+  if (!a) return null;
   if (a===b.boss) return ['boss'];
+  if (a===b.hazards?.goat) return ['goat'];
+  if (a===b.hazards?.heli) return ['heli'];
+  if (a.isSniper && b.hazards?.snipers) {
+    const i=b.hazards.snipers.indexOf(a);
+    if (i>=0) return ['sniper',i];
+  }
+  if (a.isRogueDrone && b.hazards?.rogueDrones) {
+    const i=b.hazards.rogueDrones.indexOf(a);
+    if (i>=0) return ['drone',i];
+  }
   const crew=b.actors.indexOf(a);
   if (crew>=0) return ['crew',crew];
   const raider=b.raiders.members.indexOf(a);
@@ -61,7 +72,9 @@ function reference(b,a) {
 function fighter(b,ref) {
   if (!ref) return null;
   const [kind,index]=ref;
-  return kind==='crew'?b.actors[index]:kind==='raid'?b.raiders.members[index]:kind==='boss'?b.boss:null;
+  return kind==='crew'?b.actors[index]:kind==='raid'?b.raiders.members[index]:kind==='boss'?b.boss:
+    kind==='goat'?b.hazards?.goat:kind==='heli'?b.hazards?.heli:
+    kind==='sniper'?b.hazards?.snipers?.[index]:kind==='drone'?b.hazards?.rogueDrones?.[index]:null;
 }
 
 function saveHits(b,hits) {
@@ -292,7 +305,7 @@ function copyShots(b,list) {
     if (s.bend) item.bend=copyVec3(s.bend);
     if (s.homing) {
       const h=s.homing;
-      item.homing={turn:h.turn,cone:h.cone,reach:h.reach,target:h.target??null};
+      item.homing={turn:h.turn,cone:h.cone,reach:h.reach,target:h.target?reference(b,h.target):null};
     }
     if (s.noBreakup) item.noBreakup=true;
     if (s.dragGamma!==undefined) item.dragGamma=s.dragGamma;
@@ -368,7 +381,7 @@ export function restoreCheckpoint(b,stored) {
   const saved=stored.get('game');
   if (!saved || ![1,2,3,4,5,6,STORAGE_VERSION].includes(saved.version) ||
       saved.actors.filter(a=>a.casterIndex===undefined).length!==b.actors.length) return;
-  const data=saved.version<5?migratePositions(clone(saved)):saved;
+  const data=saved.version<5?migratePositions(clone(saved)):clone(saved);
   for (const key of ['clock','elapsed','left','countdown','watching','finished']) b[key]=data[key];
   if (data.unlimited!==undefined) b.unlimited=!!data.unlimited;
   b.shotSequence=data.shotSequence??0;
@@ -458,7 +471,9 @@ export function restoreCheckpoint(b,stored) {
   }
   for (const {source,departed,weapon,...shot} of data.shots??[]) {
     const actor=fighter(b,source) ?? departed;
-    if (actor) b.shots.push({...shot,actor,weapon:weapon===RAIDER_WEAPON.id?RAIDER_WEAPON:shotWeaponById(weapon)});
+    if (!actor) continue;
+    if (shot.homing) shot.homing={...shot.homing,target:Array.isArray(shot.homing.target)?fighter(b,shot.homing.target):null};
+    b.shots.push({...shot,actor,weapon:weapon===RAIDER_WEAPON.id?RAIDER_WEAPON:shotWeaponById(weapon)});
   }
   for (const {owner,hit,damage,...motion} of data.effects??[]) {
     const actor=b.actors[owner];

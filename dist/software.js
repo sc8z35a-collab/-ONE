@@ -142,7 +142,9 @@ function filmOwnerFast(pixels,ownerArr,pw,ph,layer,u,v,y,tolerance) {
   const aw=itx*itz, bw=tx*itz, cw=itx*tz, dw=tx*tz;
   const cyan=(aTeam===1?aw:0)+(bTeam===1?bw:0)+(cTeam===1?cw:0)+(dTeam===1?dw:0);
   const amber=(aTeam===2?aw:0)+(bTeam===2?bw:0)+(cTeam===2?cw:0)+(dTeam===2?dw:0);
-  return cyan+amber<.51?0:cyan>=amber?1:2;
+  const boss=(aTeam===3?aw:0)+(bTeam===3?bw:0)+(cTeam===3?cw:0)+(dTeam===3?dw:0);
+  if (cyan+amber+boss<.51) return 0;
+  return boss>=cyan && boss>=amber?3:cyan>=amber?1:2;
 }
 
 // 16 logarithmic depth buckets for front-to-back Early-Z sorting of opaque geometry.
@@ -263,21 +265,66 @@ export class SoftwareRenderer {
     this.rainLevel=mix(this.rainLevel??0,raining?1:0,t);
   }
 
-  hideStaticRegion() {}
+  hideStaticRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ,opts={}) {
+    const items=this.static[zoneIndex];
+    if (!items || !items.length) return 0;
+    const includeGround=!!opts?.includeGround;
+    let hidden=0;
+    for (let i=0;i<items.length;i++) {
+      const it=items[i];
+      if (it.hidden) continue;
+      const k=Math.round(it.kind);
+      if (!includeGround && (k===0 || k===1 || k===5 || k===22 || k===27)) continue;
+      if (it.px>=minX && it.px<=maxX && it.py>=minY && it.py<=maxY && it.pz>=minZ && it.pz<=maxZ) {
+        it.hidden=true;
+        hidden++;
+      }
+    }
+    if (hidden>0 && zoneIndex===0) this._rebuildOccluder();
+    return hidden;
+  }
+
+  restoreStaticRegions() {
+    let restored=0;
+    for (let z=0;z<4;z++) {
+      const items=this.static[z];
+      for (let i=0;i<items.length;i++) {
+        if (items[i].hidden) {items[i].hidden=false; restored++;}
+      }
+    }
+    if (restored>0) this._rebuildOccluder();
+    return restored;
+  }
+
+  _rebuildOccluder() {
+    this.occluder.clear();
+    const items=this.static[0];
+    for (let i=0;i<items.length;i++) {
+      const it=items[i];
+      if (it.hidden || !it.occData) continue;
+      this.occluder.addBoxFromPacked(it.occData,0);
+    }
+  }
 
   seal() {
     this.occluder.clear();
+    for (let zone=0;zone<4;zone++) this.static[zone].length=0;
     for (const [name,batch] of Object.entries(this.batches)) {
       const mesh=this.mesh[name];
       const lists=[batch.static,batch.lower,batch.cabin,batch.railCabin];
       for (let zone=0;zone<4;zone++) {
         const b=lists[zone], data=b.data, len=b.count*STRIDE, out=this.static[zone];
         for (let i=0;i<len;i+=STRIDE) {
+          const inst=buildInstance(data,i,mesh);
+          inst.hidden=false;
           if (zone===0 && name==='box') {
             const k=data[i+19];
-            if (k!==8 && k!==6 && k!==3) this.occluder.addBoxFromPacked(data,i);
+            if (k!==8 && k!==6 && k!==3) {
+              this.occluder.addBoxFromPacked(data,i);
+              inst.occData=data.slice(i,i+STRIDE);
+            }
           }
-          out.push(buildInstance(data,i,mesh));
+          out.push(inst);
         }
         b.count=0;
       }
@@ -349,13 +396,15 @@ export class SoftwareRenderer {
   draw(camera,paint,clock=0) {
     const canvas=this.canvas;
     // Lightweight modes keep the same 400 / 300 lines as the WebGL renderer.
-    const short=Math.max(1,Math.min(canvas.clientWidth,canvas.clientHeight));
-    const ratio=this.lite?Math.min(1,(this.ultralite?300:400)/short):Math.min(1,1024/canvas.clientWidth,576/canvas.clientHeight);
+    const cw=Math.max(1,canvas.clientWidth||canvas.width||1);
+    const ch=Math.max(1,canvas.clientHeight||canvas.height||1);
+    const short=Math.max(1,Math.min(cw,ch));
+    const ratio=this.lite?Math.min(1,(this.ultralite?300:400)/short):Math.min(1,1024/cw,576/ch);
     this.viewZone=zoneOf(camera.eye[0]);
     this.interior=interiorBlend(camera);
     if (!this.lite && !this.shadow && this.world) this.configureWorld(this.world,paint);
-    const W=Math.max(1,Math.round(canvas.clientWidth*ratio));
-    const H=Math.max(1,Math.round(canvas.clientHeight*ratio));
+    const W=Math.max(1,Math.round(cw*ratio));
+    const H=Math.max(1,Math.round(ch*ratio));
     if (!this.image || W!==canvas.width || H!==canvas.height) {
       canvas.width=W;
       canvas.height=H;
@@ -440,7 +489,7 @@ export class SoftwareRenderer {
         const statics=ch.items;
         for (let i=0;i<statics.length;i++) {
           const item=statics[i];
-          if (mergeStairs && item.stairDuplicate) continue;
+          if (item.hidden || (mergeStairs && item.stairDuplicate)) continue;
           const rx=item.px-ex, ry=item.py-ey, rz=item.pz-ez;
           const dist=rx*f0+ry*f1+rz*f2;
           const rad=item.radius;
@@ -905,7 +954,7 @@ export class SoftwareRenderer {
           const fx=gx>=0?(gx|0):((gx|0)===gx?(gx|0):(gx|0)-1);
           const fz=gz>=0?(gz|0):((gz|0)===gz?(gz|0):(gz|0)-1);
           const hash=((Math.imul(fx,4787)^Math.imul(fz,60757))&127)*(1/127);
-          const shadowed=within && inkMap!==null && !noShadowLayer && inkMap[cell];
+          const shadowed=within && inkMap!=null && !noShadowLayer && inkMap[cell];
           const shade=(shadowed?.87:1)*(.96+hash*.066);
           if (owner===0) {
             // Fast unpainted surface path: skip sqrt, pow5, sin/cos wave!

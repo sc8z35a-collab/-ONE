@@ -282,7 +282,7 @@ export class CheaterEngine {
     const areaHazard=b.subweapons.danger(actor) ?? bossOrTentacle(b,actor);
     if (areaHazard) {
       const dx=actor.x-areaHazard.p[0], dz=actor.z-areaHazard.p[2], len=Math.max(.1,Math.hypot(dx,dz));
-      const safe=b.navs[Math.min(1,level)]?.nearest({x:actor.x+dx/len*6.0,z:actor.z+dz/len*6.0});
+      const safe=b.navs[level]?.nearest({x:actor.x+dx/len*6.0,z:actor.z+dz/len*6.0});
       if (safe && b.navigate(actor,safe,dt,7.2,false,{emergency:true})) {
         actor.intent='CX10: 広域攻撃を超高速回避';
         if (sight?.visible) b.tactics.combat.shoot(actor,s,sight,dt);
@@ -354,7 +354,7 @@ export class CheaterEngine {
 
     if (t>=st.roamUntil || !st.roamGoal || distanceSq(actor,st.roamGoal)<9) {
       // Sample 8 distant surface sector points to claim max turf / contest high-value center
-      const nav=b.navs[Math.min(1,level)];
+      const nav=b.navs[level];
       let bestNode=null, bestVal=-Infinity;
       const pool=nav?.nodes??[];
       for (let i=0;i<16 && pool.length;i++) {

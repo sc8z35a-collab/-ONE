@@ -17,20 +17,14 @@ const STEP=1/HZ, FRAME_MS=1000/HZ-6, INK_MS=80, CHECKPOINT_PERIOD=18;
 const INPUT_LEASE_MS=450, IDLE_ROOM_MS=8000;
 const LIVE_WORLD_INK=ZONES[0].inkMask | ZONES[1].inkMask;
 const taps=['jump','press','super','drone','use','cycle','sub','co','pshield'];
-let world, paintLayout;
-
 function createField() {
+  const world=new World({zone:0,add(){},label(){},beam(){},seal(){}});
   const paint=new Paint(INK_SIZE);
-  if (!world) {
-    world=new World({zone:0,add(){},label(){},beam(){},seal(){}});
-    paint.setWorld(world);
-    const {mask,surface,bed,floorByte,total,zoneTotal,stairCells,stairEdges,stairTiles,barrierX,barrierZ,barrierWorld}=paint;
-    paintLayout={mask,surface,bed,floorByte,total,zoneTotal,stairCells,stairEdges,stairTiles,barrierX,barrierZ,barrierWorld};
-  } else Object.assign(paint,paintLayout);
+  paint.setWorld(world);
   paint.netDirty=new Set();
   paint.netTiles=new Set();
   paint.netSent=new Uint16Array(paint.layerSize*paint.layers);
-  return paint;
+  return {world,paint};
 }
 
 function decode(text) {
@@ -51,7 +45,8 @@ function decode(text) {
 
 export class RoomEngine {
   constructor(options, stored=new Map()) {
-    const paint=createField();
+    const {world,paint}=createField();
+    this.world=world;
     this.sounds=[];
     this.battle=new Battle(world,paint,options.mode,{sound:key=>{
       if (this.sounds.length<10) this.sounds.push(key);
@@ -151,7 +146,7 @@ export class RoomEngine {
 
   updateLock(input) {
     const b=this.battle,a=b.player;
-    if (!input.seq || !a || a.down>0 || a.swimming || a.ride || a.lift || b.countdown>0) {this.lock=null;return;}
+    if (!input.seq || !a || a.down>0 || a.swimming || a.ride || a.lift || a.car || b.countdown>0) {this.lock=null;return;}
     const {eye}=serverCamera(b,a,input), dir=forward(input.yaw,input.pitch);
     const hit=b.focusTarget(eye,dir,a.team,a.weapon.range*a.rangeFactor+4);
     if (hit) {
@@ -161,8 +156,11 @@ export class RoomEngine {
       return;
     }
     const prior=this.lock, target=prior?.actor;
+    const isHazard=target && (target.isBoss || target.isRaider || target.isSniper || target.isRogueDrone || target.isHeli || target.isGoat);
     if (!target || b.clock>prior.until || target.down>0 || target.shield>0 || target.ride || target.lift ||
-        (target.isBoss || target.isRaider) && !target.active || target.isRaider && !b.raiders.members.includes(target) ||
+        isHazard && !target.active || target.isRaider && !b.raiders.members.includes(target) ||
+        target.isSniper && !b.hazards?.snipers.includes(target) ||
+        target.isRogueDrone && !b.hazards?.rogueDrones.includes(target) ||
         zoneOf(target.x-prior.shift)!==zoneOf(eye[0])) {
       this.lock=null;
       return;
@@ -175,8 +173,8 @@ export class RoomEngine {
   lockView() {
     if (!this.lock) return null;
     const {actor,shift,yaw,pitch,direct,offset}=this.lock;
-    const type=actor.isBoss?'boss':actor.isRaider?'raider':'crew';
-    const index=actor.isRaider?actor.index:this.battle.actors.indexOf(actor);
+    const type=actor.isGoat?'goat':actor.isHeli?'heli':actor.isSniper?'sniper':actor.isRogueDrone?'rogueDrone':actor.isBoss?'boss':actor.isRaider?'raider':'crew';
+    const index=actor.isRaider?actor.index:(actor.isSniper || actor.isRogueDrone)?actor.id:(actor.isGoat || actor.isHeli || actor.isBoss)?-1:this.battle.actors.indexOf(actor);
     return {type,index,shift,yaw,pitch,direct,offset};
   }
 

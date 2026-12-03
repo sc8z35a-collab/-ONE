@@ -714,6 +714,7 @@ function bakeStaticFlat(gl,mesh,boxNoBot,boxTopOnly,data,chunks,startF,countF,ga
     const c=chunks[ci], end=c.start+c.count;
     for (let k=c.start;k<end;k++) {
       const o=k*STRIDE;
+      if (data[o]===0 && data[o+4]===0 && data[o+8]===0) continue;
       const upright=data[o+1]===0 && data[o+9]===0 && data[o+5]>0;
       const m=(boxTopOnly && upright && Math.round(data[o+19])===22)
         ?boxTopOnly
@@ -721,7 +722,10 @@ function bakeStaticFlat(gl,mesh,boxNoBot,boxTopOnly,data,chunks,startF,countF,ga
       totalV+=m.vCount; totalI+=m.iCount;
     }
   }
-  if (!totalI) return null;
+  if (!totalI) {
+    for (let ci=0;ci<chunks.length;ci++) {chunks[ci][startF]=0; chunks[ci][countF]=0;}
+    return null;
+  }
   const raw=new ArrayBuffer(totalV*20), f32=new Float32Array(raw), u8=new Uint8Array(raw);
   const idx=new Uint32Array(totalI);
   let vBase=0, iOff=0, fOff=0, bOff=0;
@@ -733,6 +737,7 @@ function bakeStaticFlat(gl,mesh,boxNoBot,boxTopOnly,data,chunks,startF,countF,ga
       const a00=data[o], a01=data[o+1], a02=data[o+2];
       const a10=data[o+4], a11=data[o+5], a12=data[o+6];
       const a20=data[o+8], a21=data[o+9], a22=data[o+10];
+      if (a00===0 && a10===0 && a20===0) continue;
       const px=data[o+12], py=data[o+13], pz=data[o+14];
       const kind=clamp(Math.floor(data[o+19]+.5),0,255);
       const upright=a01===0 && a21===0 && a11>0;
@@ -778,11 +783,15 @@ function bakeStaticFull(gl,mesh,boxNoBot,data,chunks,startF,countF,shapeId,gathe
     const c=chunks[ci], end=c.start+c.count;
     for (let k=c.start;k<end;k++) {
       const o=k*STRIDE;
+      if (data[o]===0 && data[o+4]===0 && data[o+8]===0) continue;
       const m=(boxNoBot && data[o+1]===0 && data[o+9]===0 && data[o+5]>0 && data[o+13]-data[o+5]*.5<=.035)?boxNoBot:mesh;
       totalV+=m.vCount; totalI+=m.iCount;
     }
   }
-  if (!totalI) return null;
+  if (!totalI) {
+    for (let ci=0;ci<chunks.length;ci++) {chunks[ci][startF]=0; chunks[ci][countF]=0;}
+    return null;
+  }
   const raw=new ArrayBuffer(totalV*36), f32=new Float32Array(raw), u8=new Uint8Array(raw);
   const idx=new Uint32Array(totalI);
   let vBase=0, iOff=0, fOff=0, bOff=0;
@@ -795,6 +804,7 @@ function bakeStaticFull(gl,mesh,boxNoBot,data,chunks,startF,countF,shapeId,gathe
       const a00=data[o], a01=data[o+1], a02=data[o+2];
       const a10=data[o+4], a11=data[o+5], a12=data[o+6];
       const a20=data[o+8], a21=data[o+9], a22=data[o+10];
+      if (a00===0 && a10===0 && a20===0) continue;
       const px=data[o+12], py=data[o+13], pz=data[o+14];
       const m=(boxNoBot && a01===0 && a21===0 && a11>0 && py-a11*.5<=.035)?boxNoBot:mesh;
       const s0=a00*a00+a01*a01+a02*a02, s1=a10*a10+a11*a11+a12*a12, s2=a20*a20+a21*a21+a22*a22;
@@ -877,8 +887,18 @@ function bakeStaticFull(gl,mesh,boxNoBot,data,chunks,startF,countF,shapeId,gathe
 
 function bakeStaticCurved(gl,mesh,data,chunks,startF,countF,gatherIBO) {
   let totalInst=0;
-  for (let ci=0;ci<chunks.length;ci++) totalInst+=chunks[ci].count;
-  if (!totalInst) return null;
+  for (let ci=0;ci<chunks.length;ci++) {
+    const c=chunks[ci], end=c.start+c.count;
+    for (let k=c.start;k<end;k++) {
+      const o=k*STRIDE;
+      if (data[o]===0 && data[o+4]===0 && data[o+8]===0) continue;
+      totalInst++;
+    }
+  }
+  if (!totalInst) {
+    for (let ci=0;ci<chunks.length;ci++) {chunks[ci][startF]=0; chunks[ci][countF]=0;}
+    return null;
+  }
   const vc=mesh.vCount, ic=mesh.iCount, pos=mesh.pos, norm=mesh.norm, mi=mesh.indices;
   const raw=new ArrayBuffer(totalInst*vc*24), f32=new Float32Array(raw), i8=new Int8Array(raw), u8=new Uint8Array(raw);
   const idx=new Uint32Array(totalInst*ic);
@@ -891,6 +911,7 @@ function bakeStaticCurved(gl,mesh,data,chunks,startF,countF,gatherIBO) {
       const a00=data[o], a01=data[o+1], a02=data[o+2];
       const a10=data[o+4], a11=data[o+5], a12=data[o+6];
       const a20=data[o+8], a21=data[o+9], a22=data[o+10];
+      if (a00===0 && a10===0 && a20===0) continue;
       const px=data[o+12], py=data[o+13], pz=data[o+14];
       const s0=a00*a00+a01*a01+a02*a02, s1=a10*a10+a11*a11+a12*a12, s2=a20*a20+a21*a21+a22*a22;
       const inv0=1/(s0>1e-12?s0:1e-12), inv1=1/(s1>1e-12?s1:1e-12), inv2=1/(s2>1e-12?s2:1e-12);
@@ -2664,23 +2685,28 @@ export class Renderer {
     this.add(opts.shape ?? 'box',(a[0]+b[0])*.5,(a[1]+b[1])*.5,(a[2]+b[2])*.5,width,len,depth,tint,kind,bo);
   }
 
-  hideStaticRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ) {
-    const z=this.zones?.[zoneIndex];
-    if (!z || !z.batches) return 0;
-    const gl=this.gl;
-    let hidden=0;
-    for (const batch of z.batches) {
-      if (!batch || !batch.data || !batch.count) continue;
-      const data=batch.data, count=batch.count;
+  hideStaticRegion(zoneIndex,minX,maxX,minY,maxY,minZ,maxZ,opts={}) {
+    const zoneKey=ZONE_BATCHES[zoneIndex];
+    if (!zoneKey || !this.batchEntries) return 0;
+    const gl=this.gl, includeGround=!!opts?.includeGround;
+    let hidden=0, rebuildOccluder=false;
+    for (let bi=0;bi<this.batchEntries.length;bi++) {
+      const {type,pair}=this.batchEntries[bi];
+      const batch=pair[zoneKey];
+      const data=batch?._sealedData;
+      if (!batch || !data || !batch.count) continue;
+      const count=batch.count;
       let dirtyMin=-1, dirtyMax=-1;
       for (let i=0;i<count;i++) {
         const o=i*STRIDE;
         if (data[o]===0 && data[o+4]===0 && data[o+8]===0) continue;
         const kind=Math.round(data[o+19]);
-        // Never hide floors (1) or asphalt roads (5) or lane markings (22) or sky/emissive ground markers (0)
-        if (kind===1 || kind===5 || kind===22 || kind===0 || kind===27) continue;
+        // Never hide floors (1), asphalt roads (5), lane markings (22), or ground markers (0/27) unless explicitly requested
+        if (!includeGround && (kind===1 || kind===5 || kind===22 || kind===0 || kind===27)) continue;
         const px=data[o+12], py=data[o+13], pz=data[o+14];
         if (px>=minX && px<=maxX && py>=minY && py<=maxY && pz>=minZ && pz<=maxZ) {
+          if (!batch._hiddenBackup) batch._hiddenBackup=new Map();
+          if (!batch._hiddenBackup.has(i)) batch._hiddenBackup.set(i,data.slice(o,o+15));
           for (let k=0;k<11;k++) if (k!==3 && k!==7) data[o+k]=0;
           data[o+13]=-9000;
           if (dirtyMin<0) dirtyMin=i;
@@ -2688,13 +2714,104 @@ export class Renderer {
           hidden++;
         }
       }
-      if (dirtyMin>=0 && gl && batch.buffer) {
-        gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
-        gl.bufferSubData(gl.ARRAY_BUFFER,dirtyMin*STRIDE*4,data.subarray(dirtyMin*STRIDE,(dirtyMax+1)*STRIDE));
+      if (dirtyMin>=0) {
+        if (gl && batch.buffer) {
+          gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER,dirtyMin*STRIDE*4,data.subarray(dirtyMin*STRIDE,(dirtyMax+1)*STRIDE));
+        }
+        if (zoneIndex===0) {
+          this._rebuildBatchBaked(type,batch,0);
+          if (type==='box') rebuildOccluder=true;
+        }
       }
     }
+    if (rebuildOccluder) this._rebuildOccluder();
     if (hidden>0) this._staticShadowDirty=true;
     return hidden;
+  }
+
+  restoreStaticRegions() {
+    if (!this.batchEntries) return 0;
+    const gl=this.gl;
+    let restored=0, rebuildOccluder=false;
+    for (let bi=0;bi<this.batchEntries.length;bi++) {
+      const {type,pair}=this.batchEntries[bi];
+      for (let zone=0;zone<ZONE_BATCHES.length;zone++) {
+        const batch=pair[ZONE_BATCHES[zone]];
+        const data=batch?._sealedData, backup=batch?._hiddenBackup;
+        if (!batch || !data || !backup || !backup.size) continue;
+        let dirtyMin=Infinity, dirtyMax=-1;
+        for (const [i,saved] of backup) {
+          data.set(saved,i*STRIDE);
+          if (i<dirtyMin) dirtyMin=i;
+          if (i>dirtyMax) dirtyMax=i;
+          restored++;
+        }
+        backup.clear();
+        if (dirtyMax>=0) {
+          if (gl && batch.buffer) {
+            gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
+            gl.bufferSubData(gl.ARRAY_BUFFER,dirtyMin*STRIDE*4,data.subarray(dirtyMin*STRIDE,(dirtyMax+1)*STRIDE));
+          }
+          if (zone===0) {
+            this._rebuildBatchBaked(type,batch,0);
+            if (type==='box') rebuildOccluder=true;
+          }
+        }
+      }
+    }
+    if (rebuildOccluder) this._rebuildOccluder();
+    if (restored>0) this._staticShadowDirty=true;
+    return restored;
+  }
+
+  _rebuildOccluder() {
+    if (!this.occluder) return;
+    this.occluder.clear();
+    const batch=this.batches?.box?.[ZONE_BATCHES[0]];
+    const data=batch?._sealedData;
+    if (!batch || !data || !batch.count) return;
+    for (let i=0;i<batch.count;i++) {
+      const o=i*STRIDE;
+      if (data[o]===0 && data[o+4]===0 && data[o+8]===0) continue;
+      const kind=Math.round(data[o+19]);
+      const isBakedMark=kind===22 && data[o+1]===0 && data[o+9]===0 && data[o+5]>0;
+      const cutout=(kind===14 || (kind===22 && !isBakedMark) || kind===27)?1:0;
+      if (!cutout && !isBakedMark && kind!==8 && kind!==6 && kind!==3 && data[o+22]<=.5) {
+        this.occluder.addBoxFromPacked(data,o);
+      }
+    }
+  }
+
+  _rebuildBatchBaked(type,batch,zone) {
+    const gl=this.gl;
+    if (!gl) return;
+    deleteBaked(gl,batch);
+    const data=batch._sealedData;
+    const isTri=type==='tri', isBox=type==='box', isClosed=CULL_MESHES.has(type);
+    if (zone!==0 || !data || !batch.count || !(isClosed || isTri)) return;
+    const pair=this.batches[type], md=this.meshData[type], gIBO=this._gatherIBO, buckets=batch.buckets;
+    if (pair.flat) {
+      batch.bakedFlat=bakeStaticFlat(gl,md.hi,isBox?this._boxNoBot:null,isBox?this._boxTopOnly:null,data,batch.chunks,'bfStart','bfCount',gIBO);
+      if ((isBox || type==='ramp') && buckets && (buckets.fullHi.length || buckets.fullLo.length)) {
+        const fullChunks=[...buckets.fullHi,...buckets.fullLo];
+        batch.bakedFull=bakeStaticFull(gl,md.hi,isBox?this._boxNoBot:null,data,fullChunks,'bfullStart','bfullCount',pair.shapeId,gIBO);
+      }
+    } else {
+      batch.bakedCurvedHi=bakeStaticCurved(gl,md.hi,data,batch.chunks,'bhiStart','bhiCount',gIBO);
+      if (pair.isFlatLo) {
+        batch.bakedFlat=bakeStaticFlat(gl,md.lo,null,null,data,batch.chunks,'bfStart','bfCount',gIBO);
+      } else {
+        batch.bakedCurvedLo=bakeStaticCurved(gl,md.lo,data,batch.chunks,'bloStart','bloCount',gIBO);
+        const mirrorChunks=[];
+        for (let i=0;i<batch.chunks.length;i++) if (batch.chunks[i].max[1]>=.04) mirrorChunks.push(batch.chunks[i]);
+        if (mirrorChunks.length) {
+          batch.bakedMirror=pair.shFlat
+            ?bakeStaticFlat(gl,md.sh,null,null,data,mirrorChunks,'bmStart','bmCount',gIBO)
+            :bakeStaticCurved(gl,md.sh,data,mirrorChunks,'bmStart','bmCount',gIBO);
+        }
+      }
+    }
   }
 
   seal() {
@@ -2711,9 +2828,11 @@ export class Renderer {
   // then pre-bakes Zone-0 geometry into compact non-instanced static VBOs/IBOs.
   sealStatic(type,batch,zone) {
     const gl=this.gl, count=batch.length/STRIDE, source=batch.data;
-    deleteBaked(gl,batch);
+    if (gl) deleteBaked(gl,batch);
     batch.chunks=[];
     batch.buckets=null;
+    batch._sealedData=null;
+    batch._hiddenBackup=null;
     batch.count=count;
     if (!count) return;
     const origin=ZONES[zone].x, keys=new Uint32Array(count);
@@ -2842,34 +2961,14 @@ export class Renderer {
       if (c.max[1]>=.04 && (!c.aboveMirror || c.cutout)) buckets.mirrorClip.push(c);
     }
     batch.buckets=buckets;
+    batch._sealedData=data;
     // Pre-bake Zone-0 outdoor closed solids and ground triangles into non-instanced VBOs/IBOs
     // to eliminate SwiftShader/driver per-instance dispatch overhead (3.3x-4.7x faster draw).
-    if (zone===0 && (isClosed || isTri)) {
-      const pair=this.batches[type], md=this.meshData[type], gIBO=this._gatherIBO;
-      if (pair.flat) {
-        batch.bakedFlat=bakeStaticFlat(gl,md.hi,isBox?this._boxNoBot:null,isBox?this._boxTopOnly:null,data,batch.chunks,'bfStart','bfCount',gIBO);
-        if ((isBox || type==='ramp') && (buckets.fullHi.length || buckets.fullLo.length)) {
-          const fullChunks=[...buckets.fullHi,...buckets.fullLo];
-          batch.bakedFull=bakeStaticFull(gl,md.hi,isBox?this._boxNoBot:null,data,fullChunks,'bfullStart','bfullCount',pair.shapeId,gIBO);
-        }
-      } else {
-        batch.bakedCurvedHi=bakeStaticCurved(gl,md.hi,data,batch.chunks,'bhiStart','bhiCount',gIBO);
-        if (pair.isFlatLo) {
-          batch.bakedFlat=bakeStaticFlat(gl,md.lo,null,null,data,batch.chunks,'bfStart','bfCount',gIBO);
-        } else {
-          batch.bakedCurvedLo=bakeStaticCurved(gl,md.lo,data,batch.chunks,'bloStart','bloCount',gIBO);
-          const mirrorChunks=[];
-          for (let i=0;i<batch.chunks.length;i++) if (batch.chunks[i].max[1]>=.04) mirrorChunks.push(batch.chunks[i]);
-          if (mirrorChunks.length) {
-            batch.bakedMirror=pair.shFlat
-              ?bakeStaticFlat(gl,md.sh,null,null,data,mirrorChunks,'bmStart','bmCount',gIBO)
-              :bakeStaticCurved(gl,md.sh,data,mirrorChunks,'bmStart','bmCount',gIBO);
-          }
-        }
-      }
+    this._rebuildBatchBaked(type,batch,zone);
+    if (gl && batch.buffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
     batch.capacity=data.byteLength;
     batch.data=new Float32Array(0);
     batch.length=0;
@@ -3313,6 +3412,7 @@ export class Renderer {
     this.hdr=!this.lite && this.preparePost(w,h);
     const deferBaked=this.hdr && !this.post.msaa && this.post.gBuffer && this.post.colorOnly &&
       this.viewZone===0 && this.interior<=.001 && !this.mergeStairs && this.ensureDeferredShaders();
+    this._deferredSkippedUpload=!!deferBaked;
     if (this.batchEntries) {
       for (let i=0;i<this.batchEntries.length;i++) {
         const pair=this.batchEntries[i].pair;
@@ -3522,6 +3622,22 @@ export class Renderer {
       gl.cullFace(gl.BACK);
       if (useScissor) gl.disable(gl.SCISSOR_TEST);
       return;
+    }
+    if (this.mirrorDeferred) {
+      this.mirrorDeferred=false;
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.mirrorBuffer);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,this.mirrorDepth);
+      gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,w,h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,this.mirrorDepth);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+    }
+    if (this._deferredSkippedUpload) {
+      for (let i=0;i<shadowBatches.length;i++) {
+        const pair=shadowBatches[i].pair;
+        this.upload(pair.archDynamic);
+        this.upload(pair.archDynamicLo);
+        this.upload(pair.dynamicShadow);
+      }
     }
     this.ensureMirrorShaders();
     gl.viewport(0,0,w,h);

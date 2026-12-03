@@ -13,7 +13,7 @@ const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 export class Raiders {
   constructor(battle) {
     this.battle=battle;
-    this.rng=randomGenerator(Math.floor(Math.random()*4294967296));
+    this.rng=randomGenerator(((battle?.seed ?? 0x51a7c0de) ^ 0x9e3779b9) >>> 0);
     this.members=[];
     this.next=RAID_START;
     this.wave=0;
@@ -138,6 +138,13 @@ export class Raiders {
       if (this.members.some(a=>a.active)) {
         this.alert='オクトパスゼイアン撤退';
         this.alertUntil=b.clock+3.6;
+      }
+      if (b.chip?.owner && this.members.includes(b.chip.owner)) {
+        const holder=b.chip.owner;
+        b.chip.owner=null;
+        b.chip.x=holder.x;
+        b.chip.y=b.world.floor(holder.x,holder.z).y;
+        b.chip.z=holder.z;
       }
       for (const a of this.members) a.active=false;
       this.members=[];
