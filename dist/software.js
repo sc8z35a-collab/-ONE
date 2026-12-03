@@ -10,7 +10,7 @@ const CITY_R2=CITY_RADIUS*CITY_RADIUS;
 const CYAN0=16, CYAN1=207, CYAN2=186;
 const AMBER0=239, AMBER1=103, AMBER2=52;
 const SUN0=SUN[0], SUN1=SUN[1], SUN2=SUN[2];
-const transparent=kind=>kind===7 || kind===12 || kind===16 || kind===17 || kind===24;
+const transparent=kind=>kind===7 || kind===12 || kind===16 || kind===17 || kind===24 || kind===28;
 const pack=(r,g,b)=>(255<<24)|((b>255?255:b<0?0:b)<<16)|((g>255?255:g<0?0:g)<<8)|(r>255?255:r<0?0:r);
 
 // Exact fast integer powers for Blinn-Phong specular (pow(x, 65) and pow(x, 95)).
@@ -423,7 +423,9 @@ export class SoftwareRenderer {
     this.focal=H*.5/TAN_HALF_FOV;
     this.eye=camera.eye;
     this.direction=unit(sub(camera.target,camera.eye));
-    this.right=unit(cross(this.direction,[0,1,0]));
+    const rawRight=cross(this.direction,[0,1,0]);
+    const rLen=Math.hypot(rawRight[0],rawRight[1],rawRight[2]);
+    this.right=rLen>1e-5?[rawRight[0]/rLen,rawRight[1]/rLen,rawRight[2]/rLen]:unit(cross(this.direction,[0,0,1]));
     this.up=cross(this.right,this.direction);
     this.paint=paint;
     this.clock=clock;
@@ -558,6 +560,9 @@ export class SoftwareRenderer {
           const kind=list[i+19];
           if (transparent(kind)) {
             overlays.push({item:buildInstance(list,i,mesh),eye,distance:dist});
+          } else if (kind===26) {
+            decals.push(buildInstance(list,i,mesh));
+            decalEyes.push(eye);
           } else {
             scratch.radius=rad;
             fillScratchInstance(scratch,list,i,mesh);
@@ -830,11 +835,11 @@ export class SoftwareRenderer {
     const depth=this.depth, buf=this.buffer;
     const kind=item.kind, isTrans=item.isTrans;
     const base=pack(tr,tg,tb);
-    const label=kind===7, hazard=kind===24;
+    const label=kind===7, hazard=kind===24, contactShade=kind===28;
     const windows=kind===11 && ny<.5 && ny>-.5;
     const masonry=kind===13 && ny<.6 && ny>-.6;
     const material=!this.lite && (kind===2 || kind===4 || kind===8 || kind===9 || kind===18 || kind===19 || kind===20 || kind===21);
-    const textured=surface || label || windows || masonry || material || kind===27;
+    const textured=surface || label || contactShade || windows || masonry || material || kind===27;
     const EPS=1e-5;
 
     // ---- FAST PATH 0: Flat Opaque (70%+ of all triangles — pure Z-compare + 32-bit store!) ----
@@ -873,7 +878,7 @@ export class SoftwareRenderer {
 
     // ---- FAST PATH 1: Flat Transparent (glass, curtains, ripples, shades) ----
     if (!textured && !hazard && isTrans) {
-      const opacity=kind===17?.21:kind===16?.34*(1-item.label*.64):(1-item.label)*.37;
+      const opacity=clamp(kind===17?.21:kind===16?.34*(1-item.label*.64):(1-item.label)*.37,0,1);
       const invOp=1-opacity, addR=tr*opacity, addG=tg*opacity, addB=tb*opacity;
       for (let y=y0;y<=y1;y++, A0+=day, B0+=dby, C0+=dcy, qRow+=dqdy) {
         let xL=x0, xR=x1;
@@ -1035,7 +1040,7 @@ export class SoftwareRenderer {
           const travel=edge>0?(angle+edge)/(edge*2):r;
           const ring=Math.abs(r-.96)<.032 || (edge>0 && Math.abs(angle)>edge-.057);
           const pulse=Math.max(0,1-Math.abs(travel-lbl)*15);
-          const opacity=eff>=1?(.17+.53*pulse)*Math.max(0,2-eff):(ring?.82:.10+.29*pulse+(r>.86 && (u*48%1)>.68?.28:0));
+          const opacity=clamp(eff>=1?(.17+.53*pulse)*Math.max(0,2-eff):(ring?.82:.10+.29*pulse+(r>.86 && (u*48%1)>.68?.28:0)),0,1);
           const under=buf[idx], invOp=1-opacity;
           buf[idx]=pack((under&255)*invOp+tr*opacity,((under>>>8)&255)*invOp+tg*opacity,((under>>>16)&255)*invOp+tb*opacity);
         }
@@ -1048,6 +1053,18 @@ export class SoftwareRenderer {
           if (opacity<.012) continue;
           const under=buf[idx], invOp=1-opacity;
           buf[idx]=pack((under&255)*invOp+tr*opacity,((under>>>8)&255)*invOp+tg*opacity,((under>>>16)&255)*invOp+tb*opacity);
+        }
+      } else if (contactShade) {
+        const strength=clamp(item.label||0,0,1);
+        for (let x=sx0;x<=sx1;x++, idx++, q+=dqdx, qu+=dudx, qv+=dvdx) {
+          if (q<=depth[idx]) continue;
+          const invQ=1/q, u=qu*invQ-.5, v=qv*invQ-.5;
+          const r=Math.hypot(u,v)*2;
+          if (r>=1) continue;
+          const opacity=clamp(Math.pow(1-r,1.7)*strength,0,1);
+          if (opacity<.012) continue;
+          const under=buf[idx], invOp=1-opacity;
+          buf[idx]=pack((under&255)*invOp,((under>>>8)&255)*invOp,((under>>>16)&255)*invOp);
         }
       } else if (isCityRing) {
         for (let x=sx0;x<=sx1;x++, idx++, q+=dqdx, qx+=dxdx, qz+=dzdx) {

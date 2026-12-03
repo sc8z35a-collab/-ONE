@@ -15,7 +15,7 @@ export class NpcCover {
 
   find(a,foe) {
     const b=this.battle, d=gap(a,foe);
-    if (a.giant || a.weapon.roller || a.airborne || d<4.4 || d>27 || stairLane(a.x,a.z)) return null;
+    if (a.giant || a.car || a.weapon.roller || a.airborne || d<4.4 || d>27 || stairLane(a.x,a.z)) return null;
     const ux=(foe.x-a.x)/d, uz=(foe.z-a.z)/d;
     const fx=foe.x, fy=foe.y+1.19, fz=foe.z;
     const ax=a.x, ay=a.y, az=a.z, myInk=a.team+1;

@@ -42,7 +42,7 @@ export class NpcPerception {
     const hasFastLine=typeof battle.lineBlocked==='function', hasFastSub=typeof subs?.blockAny==='function';
     for (let i=0;i<count;i++) {
       const py=by+(i===0?body:i===1?body+(b.isBoss?.72:.44):body*.56);
-      const wall=hasFastLine?battle.lineBlocked(ax,ay,az,bx,py,bz,1,car):!!battle.traceShot([ax,ay,az],[bx,py,bz],true,false,car);
+      const wall=hasFastLine?battle.lineBlocked(ax,ay,az,bx,py,bz,1,car):!!battle.traceShot([ax,ay,az],[bx,py,bz],true,false,0,car);
       if (!wall) {
         const curt=hasFastSub?subs.blockAny(ax,ay,az,bx,py,bz,team):!!subs?.block([ax,ay,az],[bx,py,bz],team);
         if (!curt) return [bx,py,bz];

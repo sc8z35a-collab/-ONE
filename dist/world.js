@@ -714,17 +714,25 @@ export class World {
   }
 
   step(actor,dx,dz,allow) {
-    for (let k=0;k<2;k++) {
-      const rawX=actor.x+(k===0?dx:0), z=actor.z+(k===1?dz:0);
-      if (!sameLevel(actor.x,rawX)) continue;
-      const x=stairCrossing(actor.x,actor.z,rawX,z,actor.y);
-      const ground=this.support(x,actor.y+.13,z).y;
-      const y=Math.max(actor.y,ground)+.018;
-      const radius=actor.radius??(actor.swimming?.33:.4), height=actor.height??(actor.swimming?.58:1.72);
-      if (ground>actor.y+.37 || this.blocked(x,y,z,radius,height) || allow && !allow(x,y,z,radius,height)) continue;
-      actor.x=x;
-      actor.z=z;
-      if (ground>actor.y) actor.y=ground;
+    const dist=Math.hypot(dx,dz);
+    const steps=dist>.45?Math.min(12,Math.ceil(dist/.42)):1;
+    const sdx=dx/steps, sdz=dz/steps;
+    for (let s=0;s<steps;s++) {
+      let moved=false;
+      for (let k=0;k<2;k++) {
+        const rawX=actor.x+(k===0?sdx:0), z=actor.z+(k===1?sdz:0);
+        if (!sameLevel(actor.x,rawX)) continue;
+        const x=stairCrossing(actor.x,actor.z,rawX,z,actor.y);
+        const ground=this.support(x,actor.y+.13,z).y;
+        const y=Math.max(actor.y,ground)+.018;
+        const radius=actor.radius??(actor.swimming?.33:.4), height=actor.height??(actor.swimming?.58:1.72);
+        if (ground>actor.y+.37 || this.blocked(x,y,z,radius,height) || allow && !allow(x,y,z,radius,height)) continue;
+        actor.x=x;
+        actor.z=z;
+        if (ground>actor.y) actor.y=ground;
+        moved=true;
+      }
+      if (!moved) break;
     }
   }
 

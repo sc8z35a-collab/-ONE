@@ -136,7 +136,10 @@ export class StageObjects {
         if (hp===0) {this.broken[part._idx]=1;this.brokenCount++;}
       }
     }
-    if (this.destruction) this.destruction.restore(destRows);
+    if (this.destruction) {
+      this.destruction.purgeStageObjects?.();
+      this.destruction.restore(destRows);
+    }
   }
 
   intact(o) {
@@ -293,7 +296,7 @@ export class StageObjects {
   }
 
   damageArea(battle,actor,x,y,z,radius,amount) {
-    const from=[x,y+.32,z], r2=radius*radius;
+    const from=[x,y+.32,z], r2=radius*radius, team=actor?.team ?? -1;
     const list=this.byZone[zoneOf(x)];
     for (let i=0;i<list.length;i++) {
       const o=list[i];
@@ -302,9 +305,9 @@ export class StageObjects {
       if (d2>r2) continue;
       const hit=battle.traceShot(from,[o.x,o.y,o.z],true);
       if (hit?.stageObject!==o) continue;
-      this.strike(o,amount*(1-.47*Math.sqrt(d2)/radius),battle.clock,actor.team);
+      this.strike(o,amount*(1-.47*Math.sqrt(d2)/radius),battle.clock,team);
     }
-    this.destruction?.applySplashDamage(x,y,z,radius,amount,actor.team,Math.max(10,amount*.35));
+    this.destruction?.applySplashDamage(x,y,z,radius,amount,team,Math.max(10,amount*.35));
   }
 
   draw(renderer,viewX,clock,viewZ=this._lastViewZ) {

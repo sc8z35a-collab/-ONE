@@ -162,17 +162,19 @@ export class DynamicStage {
     this.alertUntil=0;
     this.manualOverride=false;
     this._schedulePhase=-1;
-    if (this._hiddenStatic.size>0) this.world?.resetDynamicState?.();
+    const hadHidden=this._hiddenStatic.size>0;
+    if (hadHidden) this.world?.resetDynamicState?.();
     this._hiddenStatic.clear();
     this._hiddenSpecs.clear();
     for (const p of this.plates) {p.y=p.prevY=p.targetY=0;p.active=false;}
     Object.assign(this.highway,{active:false,progress:0,target:0,y:12.24,prevY:12.24});
     Object.assign(this.railIntrusion,{active:false,trackProgress:0,trackTarget:0,trainActive:false,s:0,dir:1,wait:0,pose:null});
-    for (const h of this.sinkholes) {h.radius=0;h.target=0;h.active=false;}
+    for (const h of this.sinkholes) {h.radius=0;h.target=0;h.active=false;h._syncedRadius=0;}
     for (const b of this.shiftingBuildings) {b.dx=b.dz=b.yaw=b.p=b.targetP=0;b.shape=null;b.detached=false;}
     for (const w of this.risingWalls) {w.h=w.prevH=w.targetH=w.telegraph=0;w.shape=null;}
     Object.assign(this.turntable,{active:false,angle:0});
     this._syncSinkholeDrains();
+    if (hadHidden) this.world?.destruction?.reapplyWorldState?.(this.world?.r);
   }
 
   snapshot() {
@@ -200,10 +202,43 @@ export class DynamicStage {
   restore(snap) {
     if (!snap) return;
     if (!snap.active && !snap.manualOverride && snap.clock===undefined) {
-      if (this.active || this.manualOverride) this.reset();
+      if (this.active || this.manualOverride || this._hiddenStatic.size>0) this.reset();
       return;
     }
     const renderer=this.world?.r;
+    // Detect rollback of any previously hidden static region/building so world solids and renderer regions are un-hidden cleanly.
+    let needsWorldRestore=false;
+    if (this._hiddenStatic.size>0) {
+      const needed=new Set();
+      snap.plates?.forEach((sp,i)=>{
+        const p=this.plates[i];
+        const py=Array.isArray(sp)?sp[0]:sp?.y;
+        if (p && Math.abs(py??0)>0.04) needed.add('plate-gnd-'+p.id);
+      });
+      if (snap.highway) {
+        const prog=Array.isArray(snap.highway)?snap.highway[1]:snap.highway.progress;
+        if ((prog??0)>0.01) needed.add('highway-center');
+      }
+      snap.sinkholes?.forEach((sh,i)=>{
+        const h=this.sinkholes[i];
+        const rad=Array.isArray(sh)?sh[0]:sh?.radius;
+        if (h && (rad??0)>0.2) {needed.add('hole-gnd-'+h.id);needed.add('hole-ceil-'+h.id);}
+      });
+      snap.buildings?.forEach((sb,i)=>{
+        const b=this.shiftingBuildings[i];
+        const detached=Array.isArray(sb)?!!sb[5]:!!sb?.detached;
+        if (b && detached) needed.add('shift-bld-'+b.id);
+      });
+      for (const k of this._hiddenStatic) {
+        if (!needed.has(k)) {needsWorldRestore=true;break;}
+      }
+      if (needsWorldRestore) {
+        this._hiddenStatic.clear();
+        this._hiddenSpecs.clear();
+        for (const b of this.shiftingBuildings) b.detached=false;
+        this.world?.resetDynamicState?.();
+      }
+    }
     this.active=!!snap.active;
     this.manualOverride=!!snap.manualOverride;
     this.clock=snap.clock??0;
@@ -254,6 +289,7 @@ export class DynamicStage {
         if (!b.detached) this._detachBuilding(b,renderer);
         b.shape=smooth(b.p)>0.01?makeShape('box',b.x+b.dx,b.y,b.z+b.dz,b.w,b.h,b.d,b.kind,{yaw:b.yaw}):null;
       } else {
+        b.detached=false;
         b.shape=null;
       }
     });
@@ -268,6 +304,7 @@ export class DynamicStage {
       if (Array.isArray(snap.turntable)) Object.assign(this.turntable,{active:!!snap.turntable[0],angle:snap.turntable[1]});
       else Object.assign(this.turntable,snap.turntable);
     }
+    if (needsWorldRestore) this.world?.destruction?.reapplyWorldState?.(renderer);
   }
 
   _detachBuilding(b,renderer=this.world?.r) {
@@ -353,12 +390,15 @@ export class DynamicStage {
     for (const h of this.sinkholes) {
       const id='dyn-'+h.id;
       if (h.radius>0.8) {
+        h._syncedRadius=h.radius;
         const entry={
           kind:'sinkhole',id,sx:h.x,sz:h.z,ux:h.ux,uz:h.uz,
           radius:h.radius,area:Math.PI*h.radius*h.radius*0.45,cd:0.75,_owner:owner
         };
         next.push(entry);
         STORM_DRAINS.push(entry);
+      } else {
+        h._syncedRadius=0;
       }
     }
     this.drains=next;
@@ -409,6 +449,11 @@ export class DynamicStage {
     if (this._hiddenStatic.has(id)) return;
     this._hiddenStatic.add(id);
     this._hiddenSpecs.set(id,{zone,x0,x1,y0,y1,z0,z1,includeGround});
+    this._applyHideSpec(renderer,world,{zone,x0,x1,y0,y1,z0,z1,includeGround});
+  }
+
+  _applyHideSpec(renderer,world,spec) {
+    const {zone,x0,x1,y0,y1,z0,z1,includeGround}=spec;
     if (includeGround) renderer?.hideStaticRegion?.(zone,x0,x1,y0,y1,z0,z1,{includeGround:true});
     else renderer?.hideStaticRegion?.(zone,x0,x1,y0,y1,z0,z1);
     world?.disableRegion?.(zone,x0,x1,y0,y1,z0,z1,includeGround);
@@ -420,6 +465,12 @@ export class DynamicStage {
           world.disableSolid(s);
         }
       }
+    }
+  }
+
+  reapplyHiddenWorld(renderer=this.world?.r) {
+    for (const spec of this._hiddenSpecs.values()) {
+      this._applyHideSpec(renderer,this.world,spec);
     }
   }
 
@@ -492,10 +543,11 @@ export class DynamicStage {
     let drainsDirty=false;
     for (const h of this.sinkholes) {
       const goal=h.target*h.maxRadius;
-      const before=h.radius;
       h.radius=mix(h.radius,goal,1-Math.exp(-dt*2.8));
       if (Math.abs(h.radius)<0.02 && goal===0) h.radius=0;
-      if (Math.abs(before-h.radius)>0.08) drainsDirty=true;
+      const effRadius=h.radius>0.8?h.radius:0;
+      const synced=h._syncedRadius??0;
+      if ((effRadius>0)!==(synced>0) || Math.abs(effRadius-synced)>0.08) drainsDirty=true;
       if (h.radius>0.2) {
         this._ensureStaticHidden(renderer,this.world,'hole-gnd-'+h.id,0,h.x-h.maxRadius,h.x+h.maxRadius,-0.35,0.12,h.z-h.maxRadius,h.z+h.maxRadius,true);
         this._ensureStaticHidden(renderer,this.world,'hole-ceil-'+h.id,1,h.ux-h.maxRadius,h.ux+h.maxRadius,-1.2,0.5,h.uz-h.maxRadius,h.uz+h.maxRadius,true);
@@ -795,6 +847,18 @@ export class DynamicStage {
       const bx=Math.max(0,Math.abs(lx)-b.w*.5), bz=Math.max(0,Math.abs(lz)-b.d*.5);
       if (bx*bx+bz*bz<r2) return true;
     }
+    // Check 2-car Express Intrusion Train hull (matches draw() articulated geometry)
+    const ri=this.railIntrusion;
+    if (ri.pose) {
+      for (const carIdx of [-1,0]) {
+        const pCar=carIdx===0?ri.pose:this.sampleRailSpline(clamp(ri.s-ri.dir*0.145,0,1));
+        if (y>=pCar.y+2.5 || y+height<=pCar.y+0.1) continue;
+        const dx=x-pCar.x, dz=z-pCar.z;
+        const c=Math.cos(pCar.yaw), s=Math.sin(pCar.yaw);
+        const along=dx*s+dz*c, across=dx*c-dz*s;
+        if (Math.abs(along)<6.8+radius && Math.abs(across)<1.38+radius) return true;
+      }
+    }
     return false;
   }
 
@@ -821,6 +885,20 @@ export class DynamicStage {
       test(makeShape('box',hw.x,hw.y-.43,(hw.z0+hw.z1)*.5,hw.w,.86,hw.z1-hw.z0,1,{}));
       test(makeShape('box',hw.x,hw.yHigh-.43,-35.4,hw.w,.86,18.8,1,{}));
       test(makeShape('box',hw.x,hw.yHigh-.43,35.05,hw.w,.86,18.1,1,{}));
+      if (hw.y<6.5) {
+        const rAngle=Math.atan2(hw.y,hw.rampLen);
+        const rHyp=Math.hypot(hw.rampLen,hw.y);
+        test(makeShape('box',hw.x,hw.y*.5,hw.z0-hw.rampLen*.5,hw.w-0.4,0.36,rHyp,5,{pitch:-rAngle}));
+        test(makeShape('box',hw.x,hw.y*.5,hw.z1+hw.rampLen*.5,hw.w-0.4,0.36,rHyp,5,{pitch:rAngle}));
+      }
+    }
+    const ri=this.railIntrusion;
+    if (ri.pose) {
+      for (const carIdx of [-1,0]) {
+        const pCar=carIdx===0?ri.pose:this.sampleRailSpline(clamp(ri.s-ri.dir*0.145,0,1));
+        const poseYaw=pCar.yaw-Math.PI*.5;
+        test(makeShape('box',pCar.x,pCar.y+1.65,pCar.z,13.6,2.85,2.75,2,{yaw:poseYaw,pitch:-pCar.pitch}));
+      }
     }
     for (const p of this.plates) {
       if (p.y>0.04) {

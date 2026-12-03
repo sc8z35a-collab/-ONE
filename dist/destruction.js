@@ -18,6 +18,7 @@ const GRID_CELL=8, INV_GRID=1/GRID_CELL;
 export class DestructionPhysics {
   constructor(world) {
     this.world=world;
+    if (world) world.destruction=this;
     this.structures=[];
     this.byId=new Map();
     this._grid=new Map();
@@ -191,6 +192,25 @@ export class DestructionPhysics {
     return out;
   }
 
+  purgeStageObjects() {
+    let removed=false;
+    for (let i=this.structures.length-1;i>=0;i--) {
+      const s=this.structures[i];
+      if (typeof s.id==='string' && s.id.startsWith('stage-')) {
+        this.structures.splice(i,1);
+        this.byId.delete(s.id);
+        removed=true;
+      }
+    }
+    if (removed) {
+      this._grid.clear();
+      for (let i=0;i<this.structures.length;i++) this._indexStructure(this.structures[i]);
+      this._collapsing=this._collapsing.filter(s=>!(typeof s.id==='string' && s.id.startsWith('stage-')));
+      this._drawList=this._drawList.filter(s=>!(typeof s.id==='string' && s.id.startsWith('stage-')));
+      this.pendingHide=this.pendingHide.filter(s=>!(typeof s.id==='string' && s.id.startsWith('stage-')));
+    }
+  }
+
   restore(rows=[]) {
     const bySnap=new Map();
     for (const row of rows) if (row && row[0]==='__dest__') bySnap.set(row[1],row);
@@ -201,17 +221,24 @@ export class DestructionPhysics {
     }
     this._collapsing.length=0;
     this._drawList.length=0;
+    this.pendingHide.length=0;
     this.destroyedCount=0;
     this.collapsedBuildings=0;
     this.collapsedObjects=0;
+    let needsWorldRestore=false;
+    const stillDestroyed=[];
     for (let i=0;i<this.structures.length;i++) {
       const s=this.structures[i];
       if (typeof s.id==='string' && s.id.startsWith('stage-')) continue;
+      const wasHidden=!!s.staticHidden || s.state==='destroyed' || s.state==='collapsing';
       const row=bySnap.get(s.id);
       if (!row) {
-        if (s.state!=='intact' || s.hp<s.maxHp) {
+        if (s.state!=='intact' || s.hp<s.maxHp || s.staticHidden) {
           s.hp=s.maxHp; s.state='intact'; s.saturation=0; s.stainTeam=-1; s.stainRatio=0;
           s.tiltAngle=0; s.tiltVel=0; s.sink=0; s.sinkVel=0; s.staticHidden=false; s._inDraw=false;
+          for (const ob of s.obstacles) ob.disabled=false;
+          for (const so of s.solids) so.disabled=false;
+          if (wasHidden) needsWorldRestore=true;
         }
         continue;
       }
@@ -225,22 +252,52 @@ export class DestructionPhysics {
       s.tiltAxisZ=tiltAxisZ??0;
       s.sink=sink??0;
       s._inDraw=false;
-      if (s.state==='cracked' || s.state==='collapsing') this._trackDraw(s);
-      if (s.state==='collapsing') {
+      if (s.state==='intact' || s.state==='cracked') {
+        if (wasHidden) {
+          s.staticHidden=false;
+          for (const ob of s.obstacles) ob.disabled=false;
+          for (const so of s.solids) so.disabled=false;
+          needsWorldRestore=true;
+        }
+        if (s.state==='cracked') this._trackDraw(s);
+      } else if (s.state==='collapsing') {
+        this._trackDraw(s);
         this._collapsing.push(s);
         if (!s.staticHidden) {s.staticHidden=true;this.pendingHide.push(s);}
       } else if (s.state==='destroyed') {
         this.destroyedCount++;
         if (s.kind==='building' || s.kind==='shop') this.collapsedBuildings++;
         else this.collapsedObjects++;
-        for (const ob of s.obstacles) {ob.disabled=true;this.world?.disableSolid?.(ob);}
-        for (const so of s.solids) {so.disabled=true;this.world?.disableSolid?.(so);}
-        const rotSpan=Math.sqrt(s.w*s.w+s.d*s.d)*.52+0.35;
-        this.world?.disableRegion?.(s.zone,s.x-rotSpan,s.x+rotSpan,s.minY,s.maxY+1.5,s.z-rotSpan,s.z+rotSpan);
+        stillDestroyed.push(s);
         if (!s.staticHidden) {s.staticHidden=true;this.pendingHide.push(s);}
       }
     }
+    if (needsWorldRestore) {
+      this.world?.resetDynamicState?.();
+      this.world?.dynamicStage?.reapplyHiddenWorld?.(this.world.r);
+      this.replayHides(this.world?.r);
+      this.pendingHide.length=0;
+    }
+    this._disableDestroyedInWorld(stillDestroyed);
     if (this.world?.r) this.flushRendererHides(this.world.r);
+  }
+
+  _disableDestroyedInWorld(list) {
+    for (const s of list) {
+      for (const ob of s.obstacles) {ob.disabled=true;this.world?.disableSolid?.(ob);}
+      for (const so of s.solids) {so.disabled=true;this.world?.disableSolid?.(so);}
+      const rotSpan=Math.sqrt(s.w*s.w+s.d*s.d)*.52+0.35;
+      this.world?.disableRegion?.(s.zone,s.x-rotSpan,s.x+rotSpan,s.minY,s.maxY+1.5,s.z-rotSpan,s.z+rotSpan);
+    }
+  }
+
+  reapplyWorldState(r=this.world?.r) {
+    const destroyed=[];
+    for (let i=0;i<this.structures.length;i++) {
+      if (this.structures[i].state==='destroyed') destroyed.push(this.structures[i]);
+    }
+    this._disableDestroyedInWorld(destroyed);
+    this.replayHides(r);
   }
 
   replayHides(r) {
@@ -437,7 +494,7 @@ export class DestructionPhysics {
       }
     }
 
-    if (battle?.paint && s.stainTeam>=0) {
+    if (battle?.paint && !battle.paint.visualOnly && s.stainTeam>=0) {
       const lay=s.zone===1?2:0;
       battle.paint.stamp(
         s.x+s.tiltAxisX*spread*.35,s.z+s.tiltAxisZ*spread*.35,
@@ -569,7 +626,7 @@ export class DestructionPhysics {
         this._trackDraw(s);
       }
       if (s.hp<=0) {
-        this._beginCollapse(s,s.x-dir*s.hw,bottomY+submerged*.5,s.z,dir*24,2,0,0);
+        this._beginCollapse(s,s.x-dir*s.hw,bottomY+submerged*.5,s.z,dir*24,2,0,2);
       }
       hit++;
     }
@@ -629,7 +686,7 @@ export class DestructionPhysics {
           c.vyaw*=0.72;
           c.vpitch*=0.72;
           c.bounces++;
-          if (!c.splatted && c.bounces===1 && battle?.paint) {
+          if (!c.splatted && c.bounces===1 && battle?.paint && !battle.paint.visualOnly) {
             c.splatted=true;
             const lay=zoneOf(c.x)===1?2:0;
             battle.paint.stamp(c.x,c.z,0.55+c.w*0.5,c.team,lay,c.yaw,0.025);

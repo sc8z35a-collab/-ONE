@@ -1,5 +1,5 @@
 import {BOUNDS,PAINT_LAYERS,UNDER_BOUNDS,UNDER_X,UNDER_Y,ZONES,localX,zoneOf} from './layout.js';
-import {STAIRS,STAIR_RUN,STAIR_SEAM,stairAt} from './stairs.js';
+import {STAIRS,STAIR_RUN,STAIR_SEAM,stairAt,stairLane} from './stairs.js';
 
 // Physical constants (SI-grounded, scaled only where arena gameplay needs real-time feedback).
 export const GRAVITY=9.81;
@@ -720,7 +720,8 @@ export class FluidEngine {
     const vel=shot.vel, vx=vel[0], vy=vel[1], vz=vel[2];
     const speed2=vx*vx+vy*vy+vz*vz, speed=Math.sqrt(speed2);
     const rM=clamp((shot.weapon?.radius??1.0)*0.09,0.035,0.22);
-    const media=shot.team===-1||shot.team===2?FLUID_MEDIA.boss:FLUID_MEDIA.ink;
+    const shotTeam=shot.actor?.team ?? shot.team;
+    const media=shotTeam===-1||shotTeam===2?FLUID_MEDIA.boss:FLUID_MEDIA.ink;
     const Re=Math.max(1,(AIR_DENSITY*speed*(2*rM))/1.8e-5);
     const weber=(media.density*speed2*(2*rM))/media.surfaceTension;
     this.meanWeberNumber=this.meanWeberNumber*0.92+weber*0.08;
@@ -851,9 +852,14 @@ export class FluidEngine {
           if (prof.depth>0.65 && car.y<prof.depth-0.4) {
             const impulse=prof.ux*dt*2.4;
             const nx=clamp(car.x+impulse,-limX,limX);
-            if (!this.world?.blocked?.(nx,car.y+0.15,car.z,1.35,1.5) && !battle.stage?.blocked?.(nx,car.y+0.15,car.z,1.35,1.5)) {
+            const fl=this.world?.support?this.world.support(nx,car.y+0.45,car.z):{y:car.y};
+            const floorOk=!fl.sinkhole && Math.abs(fl.y-car.y)<=0.65;
+            if (floorOk && !stairLane(nx,car.z,.9) &&
+                !this.world?.blocked?.(nx,fl.y+0.15,car.z,1.35,1.5) &&
+                !battle.stage?.blocked?.(nx,fl.y+0.15,car.z,1.35,1.5) &&
+                !battle.vehicles?.blocked?.(nx,fl.y+0.15,car.z,1.35,1.5,car)) {
               car.x=nx;
-              if (this.world?.support) car.y=this.world.support(car.x,car.y+0.25,car.z).y;
+              car.y=fl.y;
               if (car.driver) {
                 car.driver.x=car.x;
                 car.driver.y=car.y+0.25;
@@ -869,7 +875,7 @@ export class FluidEngine {
       }
     }
 
-    if (u?.active && battle?.timeless!==true) {
+    if (u?.active) {
       const ug=this.underground;
       const target=u.depth||0;
       const fillH=target*0.72;
@@ -879,7 +885,7 @@ export class FluidEngine {
       }
       if (fillH>H_MIN) ug.markAllActive();
       if (paint && target>0.4) {
-        paint.wash(4,Math.min(1,dt*(0.28+0.15*target)));
+        paint.wash(ZONES[1].inkMask,Math.min(1,dt*(0.28+0.15*target)));
       }
     }
     this.lastTsunamiPeakForce=peakForce;

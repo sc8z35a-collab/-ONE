@@ -51,14 +51,17 @@ export class AdvancedSupers {
       const rawX=l.x+l.dx*12.4*dt, z=l.z+l.dz*12.4*dt;
       const x=stairCrossing(l.x,l.z,rawX,z,l.y), floor=b.world.floor(x,z), y=floor.y;
       const hit=b.traceShot([l.x,l.y+.42,l.z],[rawX,y+.42,z],true);
-      if (hit?.t<.98 || !b.world.stand(x,z,.12)) {
-        if (hit?.train) b.splat(hit,{actor,weapon:actor.weapon,power:.49,structureDamage:21});
+      const blockedDrop=floor.sinkhole || Math.abs(y-l.y)>1.35;
+      if (hit?.t<.98 || blockedDrop || !b.world.stand(x,z,.12)) {
+        if (hit?.train || hit?.vehicle || hit?.stageObject || hit?.trainBoss) {
+          b.splat(hit,{actor,weapon:actor.weapon,power:.49,structureDamage:21});
+        }
         l.stopped=true;
         continue;
       }
       Object.assign(l,{x,y,z});
-      if (paintNow) {
-        this.abilities.paint(actor,x,z,1.29+effect.age*.19,.039);
+      if (paintNow && b.paint.hasSurface(x,z,floor.layer)) {
+        this.abilities.paint(actor,x,z,1.29+effect.age*.19,.039,floor.layer);
         b.paint.kick(x,z,floor.layer,l.dx*8,l.dz*8);
       }
     }
@@ -116,7 +119,7 @@ export class AdvancedSupers {
 
   beam(effect,dt) {
     const b=this.battle,{actor}=effect;
-    if (actor.down>0 || actor.ride || actor.lift || !actor.beaming || effect.age>3.47) {
+    if (actor.down>0 || actor.ride || actor.lift || actor.car || !actor.beaming || effect.age>3.47) {
       actor.beaming=false;
       return false;
     }
@@ -124,7 +127,7 @@ export class AdvancedSupers {
     const muzzle=b.subweapons.block(launch.origin,launch.tip,actor.team);
     const atMuzzle=muzzle && (!launch.hit || muzzle.t<launch.hit.t);
     const start=launch.hit || launch.crossesStair || atMuzzle?launch.origin:launch.tip;
-    const target=actor.isPlayer?b.playerAim?.position:
+    const target=actor.isPlayer?(b.playerAim?.position && sameLevel(b.playerAim.position[0],start[0])?b.playerAim.position:null):
       enemy && sameLevel(enemy.x,actor.x)?[enemy.x,enemy.y+(enemy.isBoss?2.6:1.12),enemy.z]:null;
     const heading=target?unit(sub(target,start)):forward(actor.yaw,actor.pitch);
     const end=add(start,scale(heading,48));
@@ -157,7 +160,7 @@ export class AdvancedSupers {
         b.burst([x,y+.03,z],actor.team,4,2.55);
       } else if (wall) {
         b.splat(wall,{actor,weapon:actor.weapon,power:.46,structureDamage:23});
-        if (!wall.train && wall.position) b.damageMetro(wall.position[0],wall.position[1],wall.position[2],.1,15);
+        if (!wall.train && wall.position) b.damageMetro(wall.position[0],wall.position[1],wall.position[2],.1,15,actor);
       }
     }
     return true;

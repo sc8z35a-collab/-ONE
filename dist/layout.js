@@ -3,11 +3,13 @@ export const CITY_RADIUS=500;
 export const inCity=(x,z,margin=0)=>{const r=CITY_RADIUS-margin;return r>=0 && x*x+z*z<=r*r;};
 export function cityExit(from,to,margin=0) {
   const radius=CITY_RADIUS-margin;
+  if (!(radius>=0)) return 0;
   const x=from[0],z=from[2],dx=to[0]-x,dz=to[2]-z;
   const c=x*x+z*z-radius*radius;
   if (c>0) return x*dx+z*dz<0 && inCity(to[0],to[2],margin)?null:0;
   if (inCity(to[0],to[2],margin)) return null;
   const a=dx*dx+dz*dz, b=x*dx+z*dz;
+  if (!(a>1e-12)) return 0;
   return Math.max(0,Math.min(1,(-b+Math.sqrt(Math.max(0,b*b-a*c)))/a));
 }
 export const SCENE_VERSION=17;

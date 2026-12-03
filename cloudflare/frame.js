@@ -18,7 +18,8 @@ function cloneVal(val) {
 }
 const dropView=d=>{
   const p=d.p, vv=d.v;
-  return [q(p[0]),q(p[1]),q(p[2]),q(d.size),q(d.life/d.max),d.team,q(vv[0]),q(vv[1]),q(vv[2]),q(d.life)];
+  const part=d.max>0 && Number.isFinite(d.life/d.max)?d.life/d.max:0;
+  return [q(p[0]),q(p[1]),q(p[2]),q(d.size),q(part),d.team,q(vv[0]),q(vv[1]),q(vv[2]),q(d.life)];
 };
 const railKeys=['x','stop','direction','phase','wait','speed','doorOpen','wetness','lateral','sideSpeed','yaw','roll','lift',
   'risk','spray','inkColor','viewDirection','routePitch','destination','berserk'];
@@ -26,8 +27,8 @@ const railKeys=['x','stop','direction','phase','wait','speed','doorOpen','wetnes
 // into a false "finished": both are cut to a millisecond on the safe side.
 const meters=new Set(['tank','charge','superCharge','hp','pShield']);
 const timers=new Set(['down','shield','pShieldUntil','pShieldReady','superUntil','droneReady','subReady','doorReady','revealUntil']);
-const cutFloor=value=>Number.isFinite(value)?Math.floor(value*1000)/1000:value;
-const cutCeil=value=>Number.isFinite(value)?Math.ceil(value*1000)/1000:value;
+const cutFloor=value=>Number.isFinite(value)?Math.floor(value*1000)/1000:(value>0?9999:0);
+const cutCeil=value=>Number.isFinite(value)?Math.ceil(value*1000)/1000:(value>0?9999:0);
 
 // Precompiled opcode plan synced dynamically with AVATAR_FIELDS (zero per-actor temp objects or Set lookups).
 const SPECIAL_OP={

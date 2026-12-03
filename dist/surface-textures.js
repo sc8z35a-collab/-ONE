@@ -129,29 +129,34 @@ function cutSheetCells(renderer,kit,sheetTex,image,index,cells,units) {
 function readArrayMeans(renderer,kit,array,layerCount,sheetUnit) {
   if (!layerCount) return null;
   const gl=renderer.gl;
+  if (gl.isContextLost()) return null;
   gl.activeTexture(gl.TEXTURE0+array.unit);
   gl.bindTexture(gl.TEXTURE_2D_ARRAY,array.texture);
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   const strip=gl.createTexture();
-  gl.activeTexture(gl.TEXTURE0+sheetUnit);
-  gl.bindTexture(gl.TEXTURE_2D,strip);
-  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,layerCount,1);
-  gl.bindFramebuffer(gl.FRAMEBUFFER,kit.buffer);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,strip,0);
-  gl.viewport(0,0,layerCount,1);
-  gl.useProgram(kit.meanProgram);
-  gl.uniform1i(kit.meanArray,array.unit);
-  gl.uniform1f(kit.meanLod,Math.floor(Math.log2(array.size)));
-  gl.disable(gl.DEPTH_TEST);
-  gl.disable(gl.BLEND);
-  gl.disable(gl.CULL_FACE);
-  gl.bindVertexArray(renderer.empty);
-  gl.drawArrays(gl.TRIANGLES,0,3);
-  const pixels=new Uint8Array(layerCount*4);
-  gl.readPixels(0,0,layerCount,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
-  gl.deleteTexture(strip);
-  return pixels;
+  if (!strip) return null;
+  try {
+    gl.activeTexture(gl.TEXTURE0+sheetUnit);
+    gl.bindTexture(gl.TEXTURE_2D,strip);
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,layerCount,1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,kit.buffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,strip,0);
+    gl.viewport(0,0,layerCount,1);
+    gl.useProgram(kit.meanProgram);
+    gl.uniform1i(kit.meanArray,array.unit);
+    gl.uniform1f(kit.meanLod,Math.floor(Math.log2(array.size)));
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.bindVertexArray(renderer.empty);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    const pixels=new Uint8Array(layerCount*4);
+    gl.readPixels(0,0,layerCount,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    return pixels;
+  } finally {
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
+    gl.deleteTexture(strip);
+  }
 }
 
 // Fetches every sheet listed in textures/index.json concurrently, cuts all
@@ -198,42 +203,52 @@ export async function loadSurfaceSheets(renderer,{size=SURFACE_SIZES.high[0],sma
         return null;
       }
     }));
-    if (gl.isContextLost()) {
-      for (const item of decoded) item?.image?.close?.();
+    const ready=decoded.filter(Boolean);
+    if (!ready.length || gl.isContextLost()) {
+      for (const item of ready) item.image?.close?.();
       return renderer.surfaceSheets;
     }
-    const ready=decoded.filter(Boolean);
-    if (!ready.length) return renderer.surfaceSheets;
-    const kit=renderer.surfaceCutter ??= cutter(gl);
-    const sheetTex=gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0+units.sheet);
-    gl.bindTexture(gl.TEXTURE_2D,sheetTex);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-    let loadedMask=renderer.surfaceSheets;
-    for (const {index,cells,image} of ready) {
-      cutSheetCells(renderer,kit,sheetTex,image,index,cells,units);
-      image.close?.();
-      loadedMask|=1<<index;
-    }
-    gl.deleteTexture(sheetTex);
-    const meanBufs={
-      large:readArrayMeans(renderer,kit,renderer.surfaceArrays.large,counts.large,units.sheet),
-      small:readArrayMeans(renderer,kit,renderer.surfaceArrays.small,counts.small,units.sheet)
-    };
-    for (const {index,cells} of ready) {
-      for (let i=0;i<9;i++) {
-        const target=cells[i], px=meanBufs[target.array], o=target.layer*4;
-        if (px) renderer.surfaceMeans.set([px[o]/255,px[o+1]/255,px[o+2]/255,target.layer],(index*9+i)*4);
+    let sheetTex=null;
+    try {
+      const kit=renderer.surfaceCutter ??= cutter(gl);
+      sheetTex=gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0+units.sheet);
+      gl.bindTexture(gl.TEXTURE_2D,sheetTex);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      let loadedMask=renderer.surfaceSheets>>>0;
+      const uploaded=[];
+      for (const entry of ready) {
+        if (gl.isContextLost()) break;
+        cutSheetCells(renderer,kit,sheetTex,entry.image,entry.index,entry.cells,units);
+        entry.image.close?.();
+        entry.image=null;
+        loadedMask=(loadedMask|(1<<entry.index))>>>0;
+        uploaded.push(entry);
       }
+      if (!gl.isContextLost() && uploaded.length) {
+        const meanBufs={
+          large:readArrayMeans(renderer,kit,renderer.surfaceArrays.large,counts.large,units.sheet),
+          small:readArrayMeans(renderer,kit,renderer.surfaceArrays.small,counts.small,units.sheet)
+        };
+        for (const {index,cells} of uploaded) {
+          for (let i=0;i<9;i++) {
+            const target=cells[i], px=meanBufs[target.array], o=target.layer*4;
+            if (px) renderer.surfaceMeans.set([px[o]/255,px[o+1]/255,px[o+2]/255,target.layer],(index*9+i)*4);
+          }
+        }
+        renderer.surfaceSheets=loadedMask;
+        renderer.surfaceMeansDirty=true;
+      }
+      return renderer.surfaceSheets;
+    } finally {
+      for (const item of ready) item.image?.close?.();
+      if (sheetTex) gl.deleteTexture(sheetTex);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     }
-    renderer.surfaceSheets=loadedMask;
-    renderer.surfaceMeansDirty=true;
-    gl.bindVertexArray(null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-    return renderer.surfaceSheets;
   })().finally(()=>{renderer.surfaceLoading=null;});
   return renderer.surfaceLoading;
 }

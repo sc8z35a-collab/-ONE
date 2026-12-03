@@ -133,6 +133,10 @@ export function resetVisualInk(paint,mask) {
     const from=layer*paint.layerSize,to=from+paint.layerSize;
     paint.owner.fill(0,from,to);
     paint.pixels.fill(0,from*4,to*4);
+    if (paint.wetTileWords) {
+      const wFrom=layer*paint.wetTileStride;
+      paint.wetTileWords.fill(0,wFrom,wFrom+paint.wetTileStride);
+    }
   }
   if ((mask & 19)===19 && paint.activeBox) {
     paint.activeBox[0]=Infinity; paint.activeBox[1]=-Infinity;
@@ -157,6 +161,10 @@ function writeCell(paint,layer,px,pz,cell,value) {
   }
   paint.pixels[p+2]=Math.round((value&31)*255/31);
   paint.pixels[p+3]=value?paint.floorByte[index]:0;
+  if (value && paint.wetTileWords) {
+    const tx=x>>4, tz=z>>4;
+    paint.wetTileWords[layer*paint.wetTileStride+tz*paint.tileWordsPerRow+(tx>>5)]|=1<<(tx&31);
+  }
   if (value && (layer===0 || layer===1 || layer===4) && paint.expandActive) {
     paint.expandActive((x+.5)*paint.invW-paint.boundX,(z+.5)*paint.invH-paint.boundZ,1);
   }
@@ -164,7 +172,9 @@ function writeCell(paint,layer,px,pz,cell,value) {
 }
 
 export function applyInkPacket(paint,buffer) {
-  const bytes=new Uint8Array(buffer), view=new DataView(buffer);
+  const isView=ArrayBuffer.isView(buffer);
+  const bytes=isView?new Uint8Array(buffer.buffer,buffer.byteOffset,buffer.byteLength):new Uint8Array(buffer);
+  const view=isView?new DataView(buffer.buffer,buffer.byteOffset,buffer.byteLength):new DataView(buffer);
   if (bytes.length<HEADER || bytes[0]!==MAGIC || bytes[1]!==CLOUD_PROTOCOL) throw new Error('Invalid ink frame');
   const records=view.getUint16(2);
   let offset=HEADER;

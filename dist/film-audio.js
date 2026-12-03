@@ -46,8 +46,8 @@ export class FilmMixer {
 
   // Queues a cue at `time` seconds; `pan` runs from -1 (left) to 1 (right).
   cue(kind,time,gain=1,pan=0) {
-    const spec=VOICES[kind];
-    if (!spec || !(gain>.004)) return;
+    const spec=Object.hasOwn(VOICES,kind)?VOICES[kind]:null;
+    if (!spec || !Number.isFinite(time) || !Number.isFinite(gain) || !(gain>.004)) return;
     if (this.voices.length>=56) {
       // Too many at once: the quietest gives way.
       let quiet=0;
@@ -55,12 +55,15 @@ export class FilmMixer {
       if (this.voices[quiet].gain>=gain) return;
       this.voices.splice(quiet,1);
     }
-    const angle=(Math.max(-1,Math.min(1,pan))+1)*Math.PI/4;
+    const safePan=Number.isFinite(pan)?Math.max(-1,Math.min(1,pan)):0;
+    const angle=(safePan+1)*Math.PI/4;
     this.voices.push({spec,start:Math.round(time*SAMPLE_RATE),gain,left:Math.cos(angle),right:Math.sin(angle),phase:0,low:0,band:0});
   }
 
   music(time,out) {
-    const beat=time/BEAT, bar=Math.floor(beat/4), chord=CHORDS[Math.floor(bar/2)%CHORDS.length];
+    const tSafe=Number.isFinite(time)?time:0;
+    const beat=tSafe/BEAT, bar=Math.floor(beat/4);
+    const chord=CHORDS[((Math.floor(bar/2)%CHORDS.length)+CHORDS.length)%CHORDS.length];
     const inBeat=beat-Math.floor(beat), t=inBeat*BEAT;
     // Kick on every beat, a soft hat on the off-beat.
     let mono=Math.sin(TAU*(52*t+58*(1-Math.exp(-t*26))/26))*Math.exp(-t*11)*.5;
@@ -68,12 +71,12 @@ export class FilmMixer {
     if (off<.09) mono+=this.noise()*Math.exp(-off*BEAT*90)*.07;
     // Eighth-note bass on the chord root.
     const eighth=beat*2-Math.floor(beat*2), bt=eighth*BEAT*.5;
-    const root=chord[0], bass=Math.sin(TAU*root*time)+.35*Math.sin(TAU*root*2*time);
+    const root=chord[0], bass=Math.sin(TAU*root*tSafe)+.35*Math.sin(TAU*root*2*tSafe);
     mono+=bass*Math.min(1,bt*200)*Math.exp(-bt*7)*.2;
     // A slow pad on the upper chord tones, spread across the field.
     const swell=.5-.5*Math.cos(TAU*(beat/8-Math.floor(beat/8)));
-    const padL=Math.sin(TAU*chord[1]*time)+Math.sin(TAU*chord[3]*1.003*time);
-    const padR=Math.sin(TAU*chord[2]*time)+Math.sin(TAU*chord[3]*.997*time);
+    const padL=Math.sin(TAU*chord[1]*tSafe)+Math.sin(TAU*chord[3]*1.003*tSafe);
+    const padR=Math.sin(TAU*chord[2]*tSafe)+Math.sin(TAU*chord[3]*.997*tSafe);
     out[0]=mono+padL*.035*(.4+.6*swell);
     out[1]=mono+padR*.035*(.4+.6*swell);
   }
@@ -124,11 +127,12 @@ export class FilmMixer {
 
 // Level and pan of a sound heard from the camera.
 export function placeSound(source,eye,rightVector,sameLevel=true) {
-  if (!sameLevel) return {gain:0,pan:0};
+  if (!sameLevel || !source || !eye || !rightVector) return {gain:0,pan:0};
   const dx=source[0]-eye[0], dy=source[1]-eye[1], dz=source[2]-eye[2];
   const range=Math.hypot(dx,dy,dz);
-  if (range>75) return {gain:0,pan:0};
+  if (!Number.isFinite(range) || range>75) return {gain:0,pan:0};
   const gain=1/(1+(range/8.5)**2);
-  const pan=range>.4?(dx*rightVector[0]+dz*rightVector[2])/range:0;
-  return {gain,pan:pan*.85};
+  const rawPan=range>.4?(dx*rightVector[0]+dz*rightVector[2])/range:0;
+  const pan=Number.isFinite(rawPan)?Math.max(-1,Math.min(1,rawPan))*.85:0;
+  return {gain,pan};
 }

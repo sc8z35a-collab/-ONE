@@ -157,7 +157,7 @@ export class RoomEngine {
     }
     const prior=this.lock, target=prior?.actor;
     const isHazard=target && (target.isBoss || target.isRaider || target.isSniper || target.isRogueDrone || target.isHeli || target.isGoat);
-    if (!target || b.clock>prior.until || target.down>0 || target.shield>0 || target.ride || target.lift ||
+    if (!target || b.clock>prior.until || target.down>0 || target.shield>0 || target.ride || target.lift || target.car ||
         isHazard && !target.active || target.isRaider && !b.raiders.members.includes(target) ||
         target.isSniper && !b.hazards?.snipers.includes(target) ||
         target.isRogueDrone && !b.hazards?.rogueDrones.includes(target) ||

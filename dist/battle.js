@@ -66,7 +66,7 @@ function decalShape(geometry,decal) {
 }
 function ensureDecalPacked(shape,decal) {
   if (shape.packedTeam===decal.team && shape.packedData) return shape.packedData;
-  const tint=TEAM_INK[decal.team], org=shape.origin;
+  const tint=TEAM_INK[decal.team] ?? 0x1e1828, org=shape.origin;
   if (shape.fan) {
     const fan=shape.fan, n=fan.length;
     const buf=new Float32Array(n*STRIDE);
@@ -650,6 +650,13 @@ export class Battle {
     for (let i=this.actors.length-1;i>=0;i--) {
       const clone=this.actors[i], owner=clone.cloneOf;
       if (!owner || clone.down<=0 && this.clock<clone.cloneUntil) continue;
+      if (clone.car) this.vehicles?.exit(clone,true);
+      if (this.chip?.owner===clone) {
+        this.chip.owner=null;
+        this.chip.x=clone.x;
+        this.chip.y=this.world.floor(clone.x,clone.z).y;
+        this.chip.z=clone.z;
+      }
       // The caster keeps the copy's turf on its record, without earning a super from it.
       owner.painted+=clone.painted;
       owner.countedPaint+=clone.painted;
@@ -1016,6 +1023,8 @@ export class Battle {
           if (cached!==undefined) return !cached;
           probe.x=node.x; probe.y=node.y+.028; probe.z=node.z;
           const occupied=this.stage.blocked(probe.x,probe.y,probe.z,radius,height) ||
+            !!this.vehicles?.blocked(probe.x,probe.y,probe.z,radius,height,actor.car) ||
+            !!this.hazards?.blocksTrainBoss?.(probe.x,probe.y,probe.z,radius,height) ||
             !this.stage.canEnter(actor,probe.x,probe.y,probe.z) || this.transit.blocksActor(probe) || this.metro.blocksActor(probe);
           blocked.set(node.i,occupied);
           return !occupied;
@@ -1075,9 +1084,10 @@ export class Battle {
     const px=point[0], py=point[1], pz=point[2];
     const nx=normal[0], ny=normal[1], nz=normal[2];
     const minDot=grip?.95:.99, maxPlane=grip?.16:.095;
-    const zone=zoneOf(px), decals=this.decals;
+    const zone=zoneOf(px), decals=this.decals, geom=this.world.geometry;
     for (let i=decals.length-1;i>=0;i--) {
       const mark=decals[i];
+      if (mark.shape>=0 && geom?.isShapeDisabled?.(mark.shape)) continue;
       if (!grip && shape>=0 && mark.shape>=0 && mark.shape!==shape) continue;
       const mn=mark.normal;
       if (mn[0]*nx+mn[1]*ny+mn[2]*nz<minDot) continue;
@@ -1120,8 +1130,12 @@ export class Battle {
     if (!grip && old && pace>.56 && dot(direction,old)<-.24) {
       const x=actor.x-old[0]*.69,z=actor.z-old[2]*.69;
       const ledge=this.world.support(x,actor.y+.42,z);
+      const probe={x,y:ledge.y,z,radius:.36,height:.62};
       if (ledge.y>=actor.y-.12 && ledge.y<=actor.y+.42 && !this.world.blocked(x,ledge.y+.025,z,.36,.62) &&
-          !this.stage.blocked(x,ledge.y+.025,z,.36,.62) && this.stage.canEnter(actor,x,ledge.y,z)) {
+          !this.stage.blocked(x,ledge.y+.025,z,.36,.62) && !this.vehicles?.blocked(x,ledge.y+.025,z,.36,.62,actor.car) &&
+          !this.hazards?.blocksTrainBoss?.(x,ledge.y+.025,z,.36,.62) &&
+          !this.transit.blocksActor(probe,.36,.62) && !this.metro.blocksActor(probe,.36,.62) &&
+          this.stage.canEnter(actor,x,ledge.y,z)) {
         const y=Math.max(actor.y,ledge.y)+.42;
         if (!this.world.traceExact([actor.x,y,actor.z],[x,y,z])) {
           const before={x:actor.x,y:actor.y,z:actor.z};
@@ -1146,7 +1160,11 @@ export class Battle {
     const side=pace>.56?scale(add(direction,scale(normal,into)),dt*2.45):[0,0,0];
     this.stepActor(actor,side[0]-normal[0]*inset,side[2]-normal[2]*inset);
     const next=actor.y+(pace>.56?Math.max(.35,into)*4.85*dt:0);
-    if (!this.world.blocked(actor.x,next+.018,actor.z,.33,.61) && !this.stage.blocked(actor.x,next+.018,actor.z,.33,.61)) actor.y=next;
+    const climbProbe={x:actor.x,y:next,z:actor.z,radius:.33,height:.61};
+    if (!this.world.blocked(actor.x,next+.018,actor.z,.33,.61) && !this.stage.blocked(actor.x,next+.018,actor.z,.33,.61) &&
+        !this.vehicles?.blocked(actor.x,next+.018,actor.z,.33,.61,actor.car) &&
+        !this.hazards?.blocksTrainBoss?.(actor.x,next+.018,actor.z,.33,.61) &&
+        !this.transit.blocksActor(climbProbe,.33,.61) && !this.metro.blocksActor(climbProbe,.33,.61)) actor.y=next;
     if (jump) {
       actor.climbing=actor.swimming=actor.inkSwimming=false;
       actor.airborne=true;
@@ -1254,7 +1272,9 @@ export class Battle {
         const ceiling=this.trainContact(actor,actor.y+height-.015,next+height+.018);
         const radius=actor.radius??.39;
         if (ceiling?.normal[1]<-.54 || this.world.blocked(actor.x,next+.018,actor.z,radius,height) ||
-            this.stage.blocked(actor.x,next+.018,actor.z,radius,height)) {
+            this.stage.blocked(actor.x,next+.018,actor.z,radius,height) ||
+            this.vehicles?.blocked(actor.x,next+.018,actor.z,radius,height,actor.car) ||
+            this.hazards?.blocksTrainBoss?.(actor.x,next+.018,actor.z,radius,height)) {
           next=actor.y;
           actor.vy=0;
         }
@@ -1379,7 +1399,7 @@ export class Battle {
   }
 
   roll(a,onlyNew=false) {
-    if (!a.weapon.roller || a.down>0 || a.swimming || a.airborne || a.giant || a.beaming || a.slam || a.ride || a.lift ||
+    if (!a.weapon.roller || a.down>0 || a.swimming || a.airborne || a.giant || a.beaming || a.slam || a.ride || a.lift || a.car ||
         Math.hypot(a.vx,a.vz)<.55) return false;
     const [dx,,dz]=forward(a.yaw), frontX=a.x+dx*.84, z=a.z+dz*.84;
     const x=stairCrossing(a.x,a.z,frontX,z,a.y);
@@ -1452,7 +1472,7 @@ export class Battle {
     const [fx,,fz]=forward(yaw), middle=[start[0]+fx*range*.55,start[1],start[2]+fz*range*.55];
     this.stage.damageArea(this,actor,middle[0],middle[1]-.6,middle[2],range*.55,damage*.6);
     this.vehicles?.damageArea(middle[0],middle[1]-.6,middle[2],range*.55,damage*.6,actor);
-    this.damageMetro(middle[0],middle[1],middle[2],range*.5,damage*.4);
+    this.damageMetro(middle[0],middle[1],middle[2],range*.5,damage*.4,actor);
     const floor=this.world.support(actor.x,actor.y,actor.z).y;
     this.abilities.rings.push({x:start[0],y:Math.max(floor,actor.y)+.05,z:start[2],r:range,team,until:this.clock+.46,span:.46,yaw,half});
     for (let i=0;i<30;i++) {
@@ -1473,7 +1493,7 @@ export class Battle {
 
   shoot(actor,target,power=1) {
     const weapon=actor.weapon;
-    if (actor.fire>0 || actor.tank+INK_EPSILON<weapon.cost || actor.swimming || actor.down>0 || actor.giant || actor.beaming || actor.ride || actor.lift || actor.slam) return false;
+    if (actor.fire>0 || actor.tank+INK_EPSILON<weapon.cost || actor.swimming || actor.down>0 || actor.giant || actor.beaming || actor.ride || actor.lift || actor.car || actor.slam) return false;
     const launches=this.weaponLaunch(actor);
     if (weapon.blast) return this.blast(actor,target,launches);
     const start=launches.length===2?scale(add(launches[0].tip,launches[1].tip),.5):launches[0].tip;
@@ -1485,7 +1505,8 @@ export class Battle {
     const kInv=gamma>1e-5?gamma/Math.max(1e-6,1-Math.exp(-ex)):1/travel;
     const vy0=gamma>1e-5?(delta[1]+(weapon.gravity/gamma)*travel)*kInv-(weapon.gravity/gamma):(delta[1]+.5*weapon.gravity*travel*travel)/travel;
     const central=[delta[0]*kInv,vy0,delta[2]*kInv];
-    const lateral=unit(cross(central,[0,1,0]));
+    const latRaw=cross(central,[0,1,0]);
+    const lateral=Math.hypot(latRaw[0],latRaw[1],latRaw[2])>1e-5?unit(latRaw):[Math.cos(actor.yaw),0,Math.sin(actor.yaw)];
     const force=Math.hypot(...central);
     // SW OUT pistols: a shot at a locked-on enemy follows it. The guidance
     // costs extra ink on SW OUT; without enough ink the shot flies plain.
@@ -1745,7 +1766,7 @@ export class Battle {
     const list=this.abilities.enemiesView?this.abilities.enemiesView(actor.team,start[0]):this.abilities.enemies(actor,start[0]);
     for (let i=0;i<list.length;i++) {
       const enemy=list[i];
-      if ((enemy.down??0)>0 || (enemy.shield??0)>0 || enemy.active===false) continue;
+      if ((enemy.down??0)>0 || (enemy.shield??0)>0 || enemy.active===false || enemy.car) continue;
       const ey=enemy.isRogueDrone?0:enemy.isGoat?1.5:enemy.isHeli?1.05:enemy.isBoss?2.2:enemy.swimming?.36:.9;
       const cx=enemy.x-start[0], cy=enemy.y+ey-start[1], cz=enemy.z-start[2];
       const gap=Math.sqrt(cx*cx+cy*cy+cz*cz);
@@ -1768,7 +1789,7 @@ export class Battle {
     const invSpeed=1/speed, reach2=reach*reach, invReach=.1/reach;
     let best=-Infinity, wx=0, wy=0, wz=0;
     if (target) {
-      if ((target.down??0)<=0 && target.active!==false && (target.shield??0)<=0 && sameLevel(target.x,px)) {
+      if ((target.down??0)<=0 && target.active!==false && (target.shield??0)<=0 && !target.car && sameLevel(target.x,px)) {
         const ty=target.isRogueDrone?0:target.isGoat?1.5:target.isHeli?1.05:target.isBoss?2.2:target.swimming?.36:.9;
         const dx=target.x-px, dy=target.y+ty-py, dz=target.z-pz;
         const g2=dx*dx+dy*dy+dz*dz;
@@ -1785,7 +1806,7 @@ export class Battle {
       const enemies=this.abilities.enemiesView?this.abilities.enemiesView(shot.actor.team,px):this.abilities.enemies(shot.actor,px);
       for (let i=0;i<enemies.length;i++) {
         const enemy=enemies[i];
-        if ((enemy.down??0)>0 || enemy.active===false || (enemy.shield??0)>0) continue;
+        if ((enemy.down??0)>0 || enemy.active===false || (enemy.shield??0)>0 || enemy.car) continue;
         const ey=enemy.isRogueDrone?0:enemy.isGoat?1.5:enemy.isHeli?1.05:enemy.isBoss?2.2:enemy.swimming?.36:.9;
         const dx=enemy.x-px, dy=enemy.y+ey-py, dz=enemy.z-pz;
         const g2=dx*dx+dy*dy+dz*dz;
@@ -1828,15 +1849,19 @@ export class Battle {
     if (this.drops.length>=630) return;
     const decals=this.decals;
     if (!decals.length || (!this._hasWetDecals && this._wetDecalRef===decals)) return;
+    const geom=this.world.geometry;
     let anyWet=false;
     for (let i=0;i<decals.length;i++) {
       const mark=decals[i];
       if (!(mark.volume>0)) continue;
+      if (mark.shape>=0 && geom?.isShapeDisabled?.(mark.shape)) continue;
       anyWet=true;
       const volume=wallRunoff(mark,dt);
       if (!volume) continue;
       if (this.drops.length>=630) {
         mark.volume+=volume;
+        this._wetDecalRef=decals;
+        this._hasWetDecals=true;
         return;
       }
       const n=mark.normal, down=unit([n[0]*n[1],n[1]*n[1]-1,n[2]*n[1]]);
@@ -1851,7 +1876,7 @@ export class Battle {
         life:7.2,max:7.2,size:Math.max(.058,Math.cbrt(volume)*1.75)});
     }
     this._wetDecalRef=decals;
-    if (!anyWet) this._hasWetDecals=false;
+    this._hasWetDecals=anyWet;
   }
 
   landDrop(drop,hit) {
@@ -2223,7 +2248,8 @@ export class Battle {
       if (!sameLevel(dp[0],viewX)) continue;
       if (dropLim!==Infinity) {const dx=dp[0]-viewX, dz=dp[2]-viewZ; if (dx*dx+dz*dz>=dropLim) continue;}
       if (hasFrustum && !renderer.inFrustum(dp[0],dp[1],dp[2],.45)) continue;
-      const size=d.size*(.46+.54*d.life/d.max);
+      const ratio=d.max>0?clamp(d.life/d.max,0,1):0;
+      const size=d.size*(.46+.54*ratio);
       const dv=d.v, spd=Math.hypot(dv[0],dv[1],dv[2]);
       const dTint=TEAM_INK[d.team] ?? 0xb573c7;
       if (spd>.6 && !liteShot) {
@@ -2251,19 +2277,20 @@ export class Battle {
       }
     }
     const markReach=Math.min(140,reach*.8), markReach2=markReach*markReach, decals=this.decals;
-    const canPackDecal=typeof renderer.addPacked==='function';
+    const canPackDecal=typeof renderer.addPacked==='function', geom=this.world.geometry;
     for (let i=0;i<decals.length;i++) {
       const decal=decals[i], dp=decal.p;
+      if (decal.shape>=0 && geom?.isShapeDisabled?.(decal.shape)) continue;
       if (!sameLevel(dp[0],viewX)) continue;
       const dx=dp[0]-viewX, dz=dp[2]-viewZ;
       if (dx*dx+dz*dz>markReach2) continue;
       if (hasFrustum && !renderer.inFrustum(dp[0],dp[1],dp[2],decal.radius*1.8)) continue;
-      const shape=decalShape(this.world.geometry,decal), org=shape.origin;
+      const shape=decalShape(geom,decal), org=shape.origin;
       if (canPackDecal) {
         const packed=ensureDecalPacked(shape,decal);
         if (packed.length) renderer.addPacked(shape.packedType,packed,org[0],org[1],org[2],decal.radius*1.8);
       } else {
-        const tint=TEAM_INK[decal.team];
+        const tint=TEAM_INK[decal.team] ?? 0x1e1828;
         if (shape.fan) {
           const fan=shape.fan;
           for (let j=0;j<fan.length;j++) {_dynBasis.basis=fan[j];renderer.add('tri',org[0],org[1],org[2],1,1,1,tint,26,_dynBasis);}

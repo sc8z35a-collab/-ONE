@@ -201,7 +201,13 @@ function decodeFilm(p,layer,buffer,field,version) {
     if (index<0 || !p.mask[index]) continue;
     p.cyan[index]+=(legacy?data.getUint16(at+4,true)/FILM_SCALE:data.getFloat32(at+4,true))*area;
     p.amber[index]+=(legacy?data.getUint16(at+6,true)/FILM_SCALE:data.getFloat32(at+8,true))*area;
-    if (hasBoss && p.boss) p.boss[index]+=data.getFloat32(at+12,true)*area;
+    if (hasBoss && p.boss) {
+      const bossVal=data.getFloat32(at+12,true)*area;
+      if (bossVal>0) {
+        p.boss[index]+=bossVal;
+        p.bossDirty=true;
+      }
+    }
     p.publish(index);
     p.wake(inkRegion(Math.floor(index/p.layerSize))*p.layerSize+index%p.layerSize);
   }
@@ -387,12 +393,21 @@ export function restoreCheckpoint(b,stored) {
   b.shotSequence=data.shotSequence??0;
   // ebot copies follow the regular crew in the saved order, so every stored
   // crew index still points at the same fighter after the restore.
-  for (const row of data.actors) {
-    if (row.casterIndex!==undefined && b.actors[row.casterIndex]) b.addClone(b.actors[row.casterIndex]);
+  const pairs=[];
+  let baseIdx=0;
+  for (let i=0;i<data.actors.length;i++) {
+    const row=data.actors[i];
+    if (row.casterIndex===undefined) {
+      if (b.actors[baseIdx]) pairs.push([b.actors[baseIdx],row]);
+      baseIdx++;
+    } else {
+      const caster=b.actors[row.casterIndex];
+      const clone=caster?b.addClone(caster):null;
+      if (clone) pairs.push([clone,row]);
+    }
   }
-  for (let i=0;i<b.actors.length;i++) {
-    const a=b.actors[i];
-    const {weaponId,casterIndex,...saved}=data.actors[i];
+  for (const [a,row] of pairs) {
+    const {weaponId,casterIndex,...saved}=row;
     Object.assign(a,{isCheater:false,baseHp:a.isPlayer?PLAYER_BASE_HP:100,pShield:0,pShieldUntil:0,pShieldReady:0,agility:1,jumpFactor:1,regenFactor:1},saved,
       {drone:null,beaming:false,route:[],travelLine:null,travelGoal:null,enemy:null,goal:null});
     if (weaponId) a.weapon=shotWeaponById(weaponId);
@@ -404,6 +419,9 @@ export function restoreCheckpoint(b,stored) {
   Object.assign(b.metro,data.metro);
   for (const rail of [b.transit,b.metro]) {
     rail.setSection(rail.section??rail.homeLevel);
+    rail.cabinGlassAt=null;
+    rail._pose=null;
+    rail.runEstimate=null;
     if (data.version<3 && rail.section===1) rail.train.x*=rail.line.x/38.8;
     if (rail.homeLevel===0 && data.transit.section===undefined && rail.integrity===0) rail.integrity=720;
   }
@@ -423,6 +441,7 @@ export function restoreCheckpoint(b,stored) {
     a.route=[];
     a.coyote??=0;
     a.jumpBuffer??=0;
+    b.hnv1?.mind(a);
   }
   b.boss.target=fighter(b,data.bossTarget)??null;
   if (data.tactics) {
@@ -439,7 +458,7 @@ export function restoreCheckpoint(b,stored) {
   b.chip={...data.chip,owner:null};
   if (data.chipOwner) {
     const [kind,i]=data.chipOwner;
-    b.chip.owner=(kind==='crew'?b.actors[i]:b.raiders.members.find(a=>a.index===i)) ?? true;
+    b.chip.owner=(kind==='crew'?b.actors[i]:b.raiders.members.find(a=>a.index===i)) ?? null;
   }
   if (data.version===1) for (const a of [...b.actors,...b.raiders.members]) {
     const previous=a.tankMax || 100, next=(previous>100?BASE_TANK*2:BASE_TANK)*(a.weapon?.tankScale ?? 1);

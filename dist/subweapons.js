@@ -29,7 +29,7 @@ export class Subweapons {
 
   canUse(a) {
     const spec=subweaponById(a.subId);
-    return a.down<=0 && !a.swimming && !a.ride && !a.lift && !a.giant && !a.beaming && !a.slam && !a.cloneOf &&
+    return a.down<=0 && !a.swimming && !a.ride && !a.lift && !a.car && !a.giant && !a.beaming && !a.slam && !a.cloneOf &&
       (!a.airborne || lobbed(spec.id)) && (a.subReady??0)<=this.battle.clock && a.tank>=spec.cost;
   }
 
@@ -46,7 +46,9 @@ export class Subweapons {
       item.v=[direction[0]*13.2,clamp(5.15+pitch*8.5,1.6,10.5),direction[2]*13.2];
     } else {
       const floor=b.world.support(p[0],a.y+.30,p[2]);
-      if (Math.abs(floor.y-a.y)>.52 || b.world.blocked(p[0],floor.y+.04,p[2],.15,.32)) return false;
+      if (Math.abs(floor.y-a.y)>.52 || b.world.blocked(p[0],floor.y+.04,p[2],.15,.32) ||
+          b.stage.blocked(p[0],floor.y+.04,p[2],.15,.32) || b.vehicles?.blocked(p[0],floor.y+.04,p[2],.15,.32) ||
+          b.hazards?.blocksTrainBoss?.(p[0],floor.y+.04,p[2],.15,.32)) return false;
       p[1]=floor.y+.17;
       if (id==='slider') item.v=scale(direction,11.8);
       if (id==='trap') item.armAt=b.clock+.8;
@@ -106,7 +108,7 @@ export class Subweapons {
     const shift=stairNeighborShift(p[0],p[2],radius), enemies=b.abilities.enemies(owner,p[0]);
     if (shift) enemies.push(...b.abilities.enemies(owner,p[0]+shift));
     return enemies.some(a=>{
-      if (a.shield>0 || Math.abs(a.y-p[1])>=1.15) return false;
+      if ((a.down??0)>0 || a.active===false || a.car || a.shield>0 || Math.abs(a.y-p[1])>=1.15) return false;
       const end=centerOf(a), joined=!sameLevel(a.x,p[0]);
       if (joined) end[0]-=shift;
       return Math.hypot(end[0]-p[0],end[2]-p[2])<radius &&
@@ -145,7 +147,8 @@ export class Subweapons {
           const floor=b.world.support(x,item.p[1]+.22,next[2]);
           const height=floor.y+.17;
           if (Math.abs(height-item.p[1])>.46 || b.traceShot(item.p,next,true) ||
-              b.world.blocked(x,floor.y+.025,next[2],.16,.29)) {
+              b.world.blocked(x,floor.y+.025,next[2],.16,.29) || b.stage.blocked(x,floor.y+.025,next[2],.16,.29) ||
+              b.vehicles?.blocked(x,floor.y+.025,next[2],.16,.29) || b.hazards?.blocksTrainBoss?.(x,floor.y+.025,next[2],.16,.29)) {
             item.until=b.clock;
           } else {
             next[0]=x;
@@ -185,7 +188,7 @@ export class Subweapons {
     const shift=stairNeighborShift(p[0],p[2],spec.radius), enemies=b.abilities.enemies(owner,p[0]);
     if (shift) enemies.push(...b.abilities.enemies(owner,p[0]+shift));
     for (const a of enemies) {
-      if (a.isBoss) continue;
+      if (a.isBoss || a.isGoat || a.isHeli || a.isSniper || a.isRogueDrone || a.car || (a.down??0)>0 || a.active===false) continue;
       const x=a.x-(sameLevel(a.x,p[0])?0:shift);
       if (Math.hypot(x-p[0],a.z-p[2])>spec.radius || Math.abs(a.y-p[1])>2.6) continue;
       const fresh=!(a.revealUntil>b.clock);
