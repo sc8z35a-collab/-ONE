@@ -64,7 +64,24 @@ export class Boss {
     const b=this.battle;
     this.active=this.spawned=true;
     this.hp=this.maxHp;
-    this.y=b.world.floor(this.x,this.z).y;
+    this.phase=1;
+    this.x=0;
+    this.z=-6.85;
+    this.yaw=Math.PI;
+    this.vx=this.vz=0;
+    this.down=0;
+    this.shield=0;
+    this.volley=0;
+    this.stuck=0;
+    this.scan=0;
+    this.route=[];
+    this.patrol=null;
+    this.patrolAt=0;
+    this.target=null;
+    this.cast=null;
+    this.attacks=[];
+    const floor=b.world.floor(this.x,this.z);
+    this.y=floor.sinkhole?0:floor.y;
     this.alert='オオモノイカ乱入';
     this.alertUntil=b.clock+4.7;
     this.next=b.clock+2.35;
@@ -187,18 +204,22 @@ export class Boss {
       a.hit??=[];
       if (current>=1) a.done=true;
       for (const actor of targets) {
-        const key=actor.team*16+actor.index;
+        if (actor.car) continue;
+        const key=actor.team*1024+actor.index;
         if (a.hit.includes(key) || !reached(a,actor,previous,current)) continue;
         const destination=[actor.x,actor.y+(actor.swimming?.36:.84),actor.z];
         const barrier=b.traceShot(origin,destination,true,false);
         if (barrier?.t<.95 || b.subweapons.block(origin,destination,this.team)?.t<.95) continue;
         if (b.damage(actor,a.damage,null,destination,'boss')) a.hit.push(key);
       }
-      if (a.done && a.kind!=='sweep') {
-        b.stage.damageArea(b,this,a.x,a.y,a.z,a.radius,a.damage*.68);
-        b.stage?.destruction?.applySplashDamage(a.x,a.y,a.z,a.radius*1.45,a.damage*2.2,2,26);
-        b.paint?.stamp(a.x,a.z,a.radius*.78,2,0,b.clock,.055);
-        b.fluid?.splatFluidImpulse(a.x,a.z,0,0,2.4,2);
+      if (a.done) {
+        b.vehicles?.damageArea(a.x,a.y,a.z,a.radius,a.damage*.85,this);
+        if (a.kind!=='sweep') {
+          b.stage.damageArea(b,this,a.x,a.y,a.z,a.radius,a.damage*.68);
+          b.stage?.destruction?.applySplashDamage(a.x,a.y,a.z,a.radius*1.45,a.damage*2.2,2,26);
+          b.paint?.stamp(a.x,a.z,a.radius*.78,2,0,b.clock,.055);
+          b.fluid?.splatFluidImpulse(a.x,a.z,0,0,2.4,2);
+        }
       }
     }
     this.attacks=this.attacks.filter(a=>{
@@ -232,7 +253,8 @@ export class Boss {
     const range=goal?distance(this,goal):Infinity;
     if (goal && range>5) {
       if (!b.navigate(this,goal,dt,BOSS_SPEED[this.phase-1])) b.motion.drive(this,0,0,dt,{look:Math.atan2(goal.x-this.x,this.z-goal.z)});
-      this.y=b.world.floor(this.x,this.z).y;
+      const floor=b.world.floor(this.x,this.z);
+      if (!floor.sinkhole) this.y=floor.y;
     } else b.motion.drive(this,0,0,dt,{look:goal?Math.atan2(goal.x-this.x,this.z-goal.z):this.yaw+dt*.63});
     if (!sight.visible || b.clock<Math.max(this.next,sight.react) || range>38+this.phase*2) return;
     const bearing=Math.atan2(goal.x-this.x,this.z-goal.z);

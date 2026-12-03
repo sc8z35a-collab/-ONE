@@ -1370,6 +1370,7 @@ export class Paint {
   }
 
   stamp(x,z,radius,team,layer,phase=0,depth=.036) {
+    if (this.visualOnly || !(radius>0) || !Number.isFinite(radius) || !(depth>0) || !Number.isFinite(depth)) return 0;
     const region=REGION_FOR_LAYER[layer];
     const stair=(layer===0 || layer===2)?stairLane(x,z)?.stair:null;
     const w=this.w, h=this.h, layerSize=this.layerSize;
@@ -1523,6 +1524,7 @@ export class Paint {
   }
 
   kick(x,z,layer,vx,vz) {
+    if (this.visualOnly) return;
     const index=this.surfaceIndex(x,z,layer);
     if (index<0 || !this.mask[index]) return;
     const ls=this.layerSize;
@@ -1535,13 +1537,20 @@ export class Paint {
   }
 
   depositDrop(x,z,layer,team,volume,vx,vz) {
-    if (layer===undefined) return false;
+    if (this.visualOnly || layer===undefined || !(volume>0) || !Number.isFinite(volume)) return false;
     const index=this.surfaceIndex(x,z,layer);
-    if (!this.mask[index]) return false;
+    if (index<0 || !this.mask[index]) return false;
     const isBoss=team===2 || team===-1;
-    if (isBoss) this.bossDirty=true;
+    const amount=volume/this.cellArea;
+    if (isBoss) {
+      this.bossDirty=true;
+      if (this.cyan[index]>0) this.cyan[index]=Math.max(0,this.cyan[index]-amount*.35);
+      if (this.amber[index]>0) this.amber[index]=Math.max(0,this.amber[index]-amount*.35);
+    } else if (this.boss[index]>0) {
+      this.boss[index]=Math.max(0,this.boss[index]-amount*1.25);
+    }
     const pigment=isBoss?this.boss:team===0?this.cyan:this.amber;
-    pigment[index]+=volume/this.cellArea;
+    pigment[index]+=amount;
     this.publish(index);
     this.kick(x,z,layer,vx,vz);
     return true;

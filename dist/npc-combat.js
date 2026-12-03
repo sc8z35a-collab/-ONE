@@ -16,7 +16,7 @@ export function muzzleClear(b,a,target,power=1) {
   const travel=shotTravel(w,Math.hypot(d[0],d[2]),a.rangeFactor,power);
   const rise=.5*w.gravity*travel*travel, count=clamp(Math.ceil(Math.sqrt(rise/.14)),1,10);
   const spreadPadding=.13+Math.min(.42,Math.hypot(d[0],d[2])*w.spread*.24);
-  const allies=[...b.actors,...b.raiders.members.filter(other=>other.active)].filter(other=>other!==a && other.team===a.team && other.down<=0 && !other.ride && !other.lift && zoneOf(other.x)===zoneOf(a.x));
+  const allies=[...b.actors,...b.raiders.members.filter(other=>other.active)].filter(other=>other!==a && other.team===a.team && other.down<=0 && !other.ride && !other.lift && !other.car && zoneOf(other.x)===zoneOf(a.x));
   let shotClear=false;
   for (const {tip} of usable) {
     let start=tip, blocked=false;
@@ -42,7 +42,7 @@ export function incoming(b,a) {
   let danger=null, soon=.39, checked=0;
   for (let i=b.shots.length-1;i>=0 && checked<TACTICAL_SHOT_LIMIT;i--) {
     const s=b.shots[i];
-    if (s.actor.team===a.team || zoneOf(s.pos[0])!==level) continue;
+    if (!s.actor || s.actor.team===a.team || zoneOf(s.pos[0])!==level) continue;
     const [rx,ry,rz]=[a.x-s.pos[0],a.y+.98-s.pos[1],a.z-s.pos[2]];
     const [vx,vy,vz]=s.vel, ux=vx-(a.vx??0), uz=vz-(a.vz??0), mag=ux*ux+uz*uz;
     if (Math.abs(rx)>38 || Math.abs(rz)>38 || mag<1) continue;
@@ -109,7 +109,7 @@ export class NpcCombat {
 
   shoot(a,s,sight,dt) {
     const b=this.battle,w=a.weapon,hnv=b.hnv1;
-    if (!sight?.visible || !a.isCheater && b.clock<sight.react || a.giant || a.beaming || a.swimming) {a.charge=0;return false;}
+    if (!sight?.visible || !a.isCheater && b.clock<sight.react || a.giant || a.beaming || a.swimming || a.car) {a.charge=0;return false;}
     const target=b.perception.aim(a,sight), yaw=bearing(a,target);
     const minCos=a.isCheater?.86:w.charge?(hnv?.992:.995):(hnv?.968:.979);
     if (Math.cos(a.yaw-yaw)<minCos) return false;

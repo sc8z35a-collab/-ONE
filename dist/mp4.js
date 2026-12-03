@@ -48,10 +48,23 @@ function box(type,...parts) {
 const full=(type,version,flags,...parts)=>box(type,u8(version,flags>>>16&255,flags>>>8&255,flags&255),...parts);
 const MATRIX=join([u32(0x10000),u32(0),u32(0),u32(0),u32(0x10000),u32(0),u32(0),u32(0),u32(0x40000000)]);
 
+function toBytes(value) {
+  if (!value) return null;
+  if (value instanceof Uint8Array) return value;
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  return null;
+}
+
 function descriptor(tag,...parts) {
   const body=join(parts);
-  if (body.length>127) throw new Error('MP4 descriptor too long');
-  return join([u8(tag,body.length),body]);
+  const size=[];
+  let n=body.length;
+  do {
+    size.unshift((n&0x7f)|(size.length?0x80:0));
+    n>>>=7;
+  } while (n>0);
+  return join([u8(tag,...size),body]);
 }
 
 // Groups equal neighbouring durations for the time-to-sample table.
@@ -65,26 +78,41 @@ function runs(values) {
   return out;
 }
 
+const AAC_RATES=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350];
+function defaultAacConfig(sampleRate,channels) {
+  const idx=Math.max(0,AAC_RATES.indexOf(sampleRate));
+  const freq=AAC_RATES.includes(sampleRate)?idx:3;
+  const ch=Math.max(1,Math.min(7,channels|0));
+  return u8((2<<3)|(freq>>1),((freq&1)<<7)|(ch<<3));
+}
+
 function videoEntry(track) {
-  const {codec,width,height,description,color}=track;
+  const {codec,width,height,color}=track;
+  const description=toBytes(track.description);
   const colour=color?box('colr',ascii('nclx'),u16(color.primaries),u16(color.transfer),u16(color.matrix),u8(color.fullRange?0x80:0)):zeros(0);
   let config;
-  if (codec==='avc1') config=box('avcC',description);
-  else if (codec==='hvc1') config=box('hvcC',description);
-  else if (codec==='vp09') {
+  if (codec==='avc1') {
+    if (!description?.length) throw new Error('Missing avc1 codec description');
+    config=box('avcC',description);
+  } else if (codec==='hvc1') {
+    if (!description?.length) throw new Error('Missing hvc1 codec description');
+    config=box('hvcC',description);
+  } else if (codec==='vp09') {
     const {profile=0,level=41,bitDepth=8}=track.vp9??{};
-    config=full('vpcC',1,0,u8(profile,level,bitDepth<<4|1<<1|0,color?.primaries??1,color?.transfer??1,color?.matrix??1),u16(0));
+    config=full('vpcC',1,0,u8(profile,level,bitDepth<<4|1<<1|(color?.fullRange?1:0),color?.primaries??1,color?.transfer??1,color?.matrix??1),u16(0));
   } else throw new Error('Unsupported video codec '+codec);
   return box(codec,zeros(6),u16(1),zeros(16),u16(width),u16(height),u32(0x480000),u32(0x480000),zeros(4),u16(1),
     zeros(32),u16(0x18),u16(0xffff),config,colour);
 }
 
 function audioEntry(track) {
-  const {codec,channels,sampleRate,description,bitrate}=track;
+  const {codec,channels,sampleRate,bitrate}=track;
+  const description=toBytes(track.description);
   const head=join([zeros(6),u16(1),zeros(8),u16(channels),u16(16),zeros(4),u32(sampleRate*65536)]);
   if (codec==='mp4a') {
+    const config=description?.length?description:defaultAacConfig(sampleRate,channels);
     const esds=full('esds',0,0,descriptor(3,u16(0),u8(0),
-      descriptor(4,u8(0x40,0x15),u8(0,0,0),u32(bitrate),u32(bitrate),descriptor(5,description)),
+      descriptor(4,u8(0x40,0x15),u8(0,0,0),u32(bitrate),u32(bitrate),descriptor(5,config)),
       descriptor(6,u8(2))));
     return box('mp4a',head,esds);
   }

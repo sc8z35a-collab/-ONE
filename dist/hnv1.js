@@ -198,6 +198,12 @@ export class HNV1 {
     const hp=actor.hp??100, maxHp=actor.maxHp??100;
     const hpRatio=clamp(hp/Math.max(1,maxHp),0,1);
 
+    // Track deaths -> reset kill streak
+    const downs=actor.downs??0;
+    if ((actor.down??0)>0 || downs>(m.lastDowns??0)) {
+      m.streak=0;
+      m.lastDowns=downs;
+    }
     // Track kills -> human momentum / morale surge
     const kills=actor.kills??0;
     if (kills>m.lastKills) {
@@ -587,16 +593,32 @@ export class HNV1 {
 
     // 5) RUNAWAY TRAIN BOSS RAIL CLEARANCE
     if (h.trainBoss?.active) {
-      const rail=h.trainBoss.rail==='metro'?b.metro:b.transit;
-      if (rail && rail.section===level) {
-        const pose=rail.pose();
-        const dx=actor.x-pose.ox, dz=actor.z-pose.oz;
-        if (Math.abs(dz)<4.2 && Math.abs(dx)<19) {
-          const escapeZ=actor.z+(dz>=0?4.5:-4.5);
-          const safe=b.navs[level].nearest({x:actor.x,z:escapeZ});
+      const tb=h.trainBoss;
+      if (level===0 && tb.stageMode && Number.isFinite(tb.x) && Number.isFinite(tb.z)) {
+        const fx=Math.sin(tb.yaw??0), fz=-Math.cos(tb.yaw??0);
+        const rx=Math.cos(tb.yaw??0), rz=Math.sin(tb.yaw??0);
+        const dx=actor.x-tb.x, dz=actor.z-tb.z;
+        const along=dx*fx+dz*fz, side=dx*rx+dz*rz;
+        if (Math.abs(side)<5.4 && along>-11 && along<22) {
+          const sign=side>=0?1:-1;
+          const safe=b.navs[0].nearest({x:actor.x+rx*sign*6.2,z:actor.z+rz*sign*6.2});
           if (safe) {
             actor.intent='HNV1: 暴走列車の進路を回避';
             if (b.navigate(actor,safe,dt,6.0,false,{emergency:true})) return true;
+          }
+        }
+      } else {
+        const rail=tb.rail==='metro'?b.metro:b.transit;
+        if (rail && rail.section===level) {
+          const pose=rail.pose();
+          const dx=actor.x-pose.ox, dz=actor.z-pose.oz;
+          if (Math.abs(dz)<4.2 && Math.abs(dx)<19) {
+            const escapeZ=actor.z+(dz>=0?4.5:-4.5);
+            const safe=b.navs[level].nearest({x:actor.x,z:escapeZ});
+            if (safe) {
+              actor.intent='HNV1: 暴走列車の進路を回避';
+              if (b.navigate(actor,safe,dt,6.0,false,{emergency:true})) return true;
+            }
           }
         }
       }
@@ -885,7 +907,7 @@ export class HNV1 {
     let n=0;
     for (let i=0;i<b.actors.length;i++) {
       const actor=b.actors[i];
-      if (actor.down>0 || actor.shield>0 || actor.ride || actor.lift || zoneOf(actor.x)!==0) continue;
+      if (actor.down>0 || actor.shield>0 || actor.ride || actor.lift || actor.car || zoneOf(actor.x)!==0) continue;
       const dx=actor.x-ex, dy=actor.y+(actor.swimming?.36:1.05)-ey, dz=actor.z-ez, d2=dx*dx+dy*dy+dz*dz;
       if (d2>=range2 || d2<4) continue;
       const sc=this.scoreTarget(sniper,actor,m.lastTarget);
@@ -924,7 +946,7 @@ export class HNV1 {
     let chase=null, chaseScore=Infinity, n=0;
     for (let i=0;i<b.actors.length;i++) {
       const actor=b.actors[i];
-      if (actor.down>0 || actor.ride || actor.lift || !sameLevel(actor.x,drone.x)) continue;
+      if (actor.down>0 || actor.ride || actor.lift || actor.car || !sameLevel(actor.x,drone.x)) continue;
       const sc=this.scoreTarget(drone,actor,m.lastTarget);
       if (sc<chaseScore) {chaseScore=sc;chase=actor;}
       if (actor.shield>0) continue;

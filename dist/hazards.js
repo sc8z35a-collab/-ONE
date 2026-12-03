@@ -130,11 +130,7 @@ export class Hazards {
   }
 
   targetsView(zone) {
-    const clk=this.battle.clock;
     const cache=this._tCache ?? (this._tCache=[[],[],[],[]]);
-    const stamps=this._tStamps ?? (this._tStamps=[-1,-1,-1,-1]);
-    if (stamps[zone]===clk) return cache[zone];
-    stamps[zone]=clk;
     const list=cache[zone];
     list.length=0;
     for (let i=0;i<this.snipers.length;i++) {const s=this.snipers[i]; if (s.active && zoneOf(s.x)===zone) list.push(s);}
@@ -208,7 +204,7 @@ export class Hazards {
         if (pick) {best=pick;bestDist=pick.dist;}
       } else {
         for (const actor of b.actors) {
-          if (actor.down>0 || actor.shield>0 || actor.ride || actor.lift || zoneOf(actor.x)!==0) continue;
+          if (actor.down>0 || actor.shield>0 || actor.ride || actor.lift || actor.car || zoneOf(actor.x)!==0) continue;
           const tp=[actor.x,actor.y+(actor.swimming?.36:1.05),actor.z];
           const dist=Math.hypot(tp[0]-eye[0],tp[1]-eye[1],tp[2]-eye[2]);
           if (dist>=bestDist || dist<2) continue;
@@ -331,7 +327,7 @@ export class Hazards {
       } else {
         let nearest=null, nearDist=Infinity, fireDist=ROGUE_DRONE_WEAPON.range;
         for (const actor of b.actors) {
-          if (actor.down>0 || actor.ride || actor.lift || !sameLevel(actor.x,d.x)) continue;
+          if (actor.down>0 || actor.ride || actor.lift || actor.car || !sameLevel(actor.x,d.x)) continue;
           const tp=[actor.x,actor.y+(actor.swimming?.36:.92),actor.z];
           const dist=Math.hypot(tp[0]-from[0],tp[1]-from[1],tp[2]-from[2]);
           if (dist<nearDist) {nearDist=dist;nearest=actor;}
@@ -498,12 +494,12 @@ export class Hazards {
         b.stage.damageArea(b,shooter,ms.x,iy,ms.z,3.6,72);
         b.vehicles?.damageArea(ms.x,iy,ms.z,3.6,64,shooter);
         for (const a of [...b.actors,...b.raiders.live()]) {
-          if (a.down>0 || a.ride || a.lift || !sameLevel(a.x,ms.x)) continue;
+          if (a.down>0 || a.ride || a.lift || a.car || !sameLevel(a.x,ms.x)) continue;
           const ad=Math.hypot(a.x-ms.x,a.z-ms.z);
           if (ad>3.75 || Math.abs(a.y-iy)>3.4) continue;
           const falloff=clamp(1-.55*(ad/3.75),.42,1);
           const inv=1/Math.max(.3,ad);
-          if (!a.car && !(a.shield>0)) b.stepActor(a,(a.x-ms.x)*inv*1.8,(a.z-ms.z)*inv*1.8);
+          if (!(a.shield>0)) b.stepActor(a,(a.x-ms.x)*inv*1.8,(a.z-ms.z)*inv*1.8);
           b.damage(a,58*falloff,shooter,[a.x,a.y+.9,a.z],'heli');
         }
       } else {
@@ -769,6 +765,13 @@ export class Hazards {
       b.events.length=Math.min(b.events.length,4);
       if (source) source.kills++;
     } else {
+      const t=rail.train;
+      if (!rail.line.loop) {
+        t.x=clamp(t.x,-rail.line.x,rail.line.x);
+        t.destination=t.x<0?1:-1;
+        t.direction=Math.sign(t.destination*rail.line.x-t.x) || t.destination;
+      }
+      t.roll=t.lift=t.lateral=t.yaw=t.routePitch=0;
       this.announce(tb.name+' の暴走が収まった',3.8);
     }
   }
@@ -828,7 +831,7 @@ export class Hazards {
     let target=null, bestDist=TRAIN_BOSS_WEAPON.range;
     const rx=Math.cos(yaw), rz=Math.sin(yaw);
     for (const a of victims) {
-      if (a.down>0 || a.ride || a.lift || zoneOf(a.x)!==0) continue;
+      if (a.down>0 || a.ride || a.lift || a.car || zoneOf(a.x)!==0) continue;
       const dx=a.x-tb.x, dz=a.z-tb.z;
       const lx=dx*fx+dz*fz, lz=dx*rx+dz*rz;
       if (Math.abs(lx)<9.2 && Math.abs(lz)<2.45 && a.y>=tb.y-.8 && a.y<=tb.y+4.4) {
@@ -836,7 +839,7 @@ export class Hazards {
         if (b.clock-lastHit>=.75) {
           this.trainHits.set(a,b.clock);
           const side=lz>=0?1:-1;
-          if (!a.car && !(a.shield>0)) {
+          if (!(a.shield>0)) {
             b.stepActor(a,(rx*side*2.6+fx*2.0),(rz*side*2.6+fz*2.0));
             a.vy=Math.max(a.vy??0,6.8);
           }
@@ -854,12 +857,13 @@ export class Hazards {
       tb.shock=b.elapsed+2.4;
       b.abilities.rings.push({x:noseX,y:tb.y+.08,z:noseZ,r:8.2,team:1,until:b.clock+.6});
       b.burst([noseX,tb.y+.8,noseZ],1,18,5.8);
+      b.vehicles?.damageArea(noseX,tb.y+.5,noseZ,8.2,72,shooter);
       for (const a of victims) {
-        if (a.down>0 || a.ride || a.lift || zoneOf(a.x)!==0) continue;
+        if (a.down>0 || a.ride || a.lift || a.car || zoneOf(a.x)!==0) continue;
         const d=Math.hypot(a.x-noseX,a.z-noseZ);
         if (d<8.2 && Math.abs(a.y-tb.y)<3.8) {
           const inv=1/Math.max(.3,d);
-          if (!a.car && !(a.shield>0)) b.stepActor(a,(a.x-noseX)*inv*2.2,(a.z-noseZ)*inv*2.2);
+          if (!(a.shield>0)) b.stepActor(a,(a.x-noseX)*inv*2.2,(a.z-noseZ)*inv*2.2);
           b.damage(a,64*(1-.45*(d/8.2)),null,[a.x,a.y+.9,a.z],'trainBoss');
         }
       }
@@ -1086,23 +1090,27 @@ export class Hazards {
         b.stage.damageArea(b,g,px,py,pz,3.8,dmg*.9);
         b.vehicles?.damageArea(px,py,pz,3.8,dmg*.65,g);
         for (const a of targets) {
+          if (a.car) continue;
           const d=Math.hypot(a.x-px,a.z-pz);
           if (d>3.9 || Math.abs(a.y-py)>3.2) continue;
           const nx=(a.x-g.x)/Math.max(.3,Math.hypot(a.x-g.x,a.z-g.z));
           const nz=(a.z-g.z)/Math.max(.3,Math.hypot(a.x-g.x,a.z-g.z));
-          if (!a.car && !(a.shield>0)) b.stepActor(a,nx*2.8,nz*2.8);
+          if (!(a.shield>0)) b.stepActor(a,nx*2.8,nz*2.8);
           b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
         }
       }
     } else if (cast.kind==='whirl') {
       const rad=cast.radius, dmg=130+g.phase*18;
-      b.abilities.rings.push({x:g.x,y:b.world.floor(g.x,g.z).y+.08,z:g.z,r:rad,team:1,until:b.clock+.65});
-      b.stage.damageArea(b,g,g.x,b.world.floor(g.x,g.z).y,g.z,Math.min(20,rad*.48),dmg*.75);
+      const fy=b.world.floor(g.x,g.z).y;
+      b.abilities.rings.push({x:g.x,y:fy+.08,z:g.z,r:rad,team:1,until:b.clock+.65});
+      b.stage.damageArea(b,g,g.x,fy,g.z,Math.min(20,rad*.48),dmg*.75);
+      b.vehicles?.damageArea(g.x,fy,g.z,Math.min(20,rad*.65),dmg*.65,g);
       for (const a of targets) {
+        if (a.car) continue;
         const dx=a.x-g.x, dz=a.z-g.z, d=Math.hypot(dx,dz);
         if (d>rad) continue;
         const inv=1/Math.max(.3,d);
-        if (!a.car && !(a.shield>0)) b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
+        if (!(a.shield>0)) b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
         b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
       }
     } else if (cast.kind==='barrage') {
@@ -1131,10 +1139,11 @@ export class Hazards {
         b.stage.damageArea(b,g,bx,by,bz,4.0,dmg*.95);
         b.vehicles?.damageArea(bx,by,bz,4.0,dmg*.8,g);
         for (const a of targets) {
+          if (a.car) continue;
           const d=Math.hypot(a.x-bx,a.z-bz);
           if (d>4.1) continue;
           const inv=1/Math.max(.3,d);
-          if (!a.car && !(a.shield>0)) {
+          if (!(a.shield>0)) {
             a.vy=Math.max(a.vy??0,6.8);
             b.stepActor(a,(a.x-bx)*inv*2.2,(a.z-bz)*inv*2.2);
           }
@@ -1146,11 +1155,13 @@ export class Hazards {
       const fy=b.world.floor(g.x,g.z).y, dmg=110+g.phase*16;
       b.burst([g.x,g.y+1.2,g.z],-1,36,8.0);
       b.abilities.rings.push({x:g.x,y:fy+.08,z:g.z,r:14,team:1,until:b.clock+.6});
+      b.vehicles?.damageArea(g.x,fy,g.z,11.5,dmg*.7,g);
       for (const a of targets) {
+        if (a.car) continue;
         const dx=a.x-g.x, dz=a.z-g.z, d=Math.hypot(dx,dz);
         if (d<11.5) {
           const inv=1/Math.max(.3,d);
-          if (!a.car && !(a.shield>0)) b.stepActor(a,dx*inv*3.2,dz*inv*3.2);
+          if (!(a.shield>0)) b.stepActor(a,dx*inv*3.2,dz*inv*3.2);
           b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
         }
       }
@@ -1176,15 +1187,18 @@ export class Hazards {
           const fx=Math.sin(yw), fz=-Math.cos(yw);
           const endX=clamp(g.x+fx*GOAT_REACH,-54,54), endZ=clamp(g.z+fz*GOAT_REACH,-36,36);
           const midX=g.x+fx*18, midZ=g.z+fz*18;
-          b.stage.damageArea(b,g,midX,b.world.floor(midX,midZ).y,midZ,4.2,beamDmg*1.2);
+          const midY=b.world.floor(midX,midZ).y;
+          b.stage.damageArea(b,g,midX,midY,midZ,4.2,beamDmg*1.2);
+          b.vehicles?.damageArea(midX,midY,midZ,4.5,beamDmg*.9,g);
           b.abilities.rings.push({x:endX,y:b.world.floor(endX,endZ).y+.08,z:endZ,r:3.2,team:1,until:now+.28});
           for (const a of targets) {
+            if (a.car) continue;
             const ax=a.x-g.x, az=a.z-g.z;
             const proj=ax*fx+az*fz;
             if (proj<1.5 || proj>GOAT_REACH) continue;
             const perp=Math.abs(ax*fz-az*fx);
             if (perp>2.35) continue;
-            if (!a.car && !(a.shield>0)) b.stepActor(a,fx*1.4,fz*1.4);
+            if (!(a.shield>0)) b.stepActor(a,fx*1.4,fz*1.4);
             b.damage(a,beamDmg,g,[a.x,a.y+.95,a.z],'goat');
           }
         }
@@ -1200,11 +1214,12 @@ export class Hazards {
         b.stage.damageArea(b,g,m.x,m.y,m.z,m.r,dmg*.95);
         b.vehicles?.damageArea(m.x,m.y,m.z,m.r,dmg*.8,g);
         for (const a of targets) {
+          if (a.car) continue;
           const d=Math.hypot(a.x-m.x,a.z-m.z);
           if (d>m.r+.35 || Math.abs(a.y-m.y)>4.0) continue;
           const falloff=clamp(1-.45*(d/(m.r+.35)),.52,1);
           const inv=1/Math.max(.3,d);
-          if (!a.car && !(a.shield>0)) {
+          if (!(a.shield>0)) {
             a.vy=Math.max(a.vy??0,6.4);
             b.stepActor(a,(a.x-m.x)*inv*2.4,(a.z-m.z)*inv*2.4);
           }
@@ -1217,10 +1232,11 @@ export class Hazards {
       if (!cast.imploded && now<implodeAt) {
         const pullSpeed=10.5+g.phase*1.8;
         for (const a of targets) {
+          if (a.car) continue;
           const dx=cast.wx-a.x, dz=cast.wz-a.z, d=Math.hypot(dx,dz);
           if (d>cast.radius || d<.4) continue;
           const strength=clamp(1.25-d/cast.radius,.35,1.15);
-          if (!a.car && !(a.shield>0)) b.stepActor(a,(dx/d)*pullSpeed*strength*dt,(dz/d)*pullSpeed*strength*dt);
+          if (!(a.shield>0)) b.stepActor(a,(dx/d)*pullSpeed*strength*dt,(dz/d)*pullSpeed*strength*dt);
           if (d<7.5) b.damage(a,(36+g.phase*8)*dt,g,[a.x,a.y+.9,a.z],'goat');
         }
       } else if (!cast.imploded && now>=implodeAt) {
@@ -1231,10 +1247,11 @@ export class Hazards {
         b.stage.damageArea(b,g,cast.wx,cast.wy,cast.wz,blastR*.65,dmg*.9);
         b.vehicles?.damageArea(cast.wx,cast.wy,cast.wz,blastR*.65,dmg*.8,g);
         for (const a of targets) {
+          if (a.car) continue;
           const dx=a.x-cast.wx, dz=a.z-cast.wz, d=Math.hypot(dx,dz);
           if (d>blastR) continue;
           const inv=1/Math.max(.3,d);
-          if (!a.car && !(a.shield>0)) {
+          if (!(a.shield>0)) {
             a.vy=Math.max(a.vy??0,8.6);
             b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
           }
@@ -1250,6 +1267,7 @@ export class Hazards {
         const r=2+age*spd;
         if (r>GOAT_REACH+2) continue;
         for (const a of targets) {
+          if (a.car) continue;
           const key=wi+':'+a.team+':'+a.index+':'+(a.isRaider?'r':'a');
           if (this._goatNovaHits.has(key)) continue;
           const dx=a.x-cast.x, dz=a.z-cast.z, d=Math.hypot(dx,dz);
@@ -1257,7 +1275,7 @@ export class Hazards {
           if (Math.abs(d-r)<2.8 && a.y<fl+2.5) {
             this._goatNovaHits.add(key);
             const inv=1/Math.max(.3,d);
-            if (!a.car && !(a.shield>0)) {
+            if (!(a.shield>0)) {
               b.stepActor(a,dx*inv*2.8,dz*inv*2.8);
               a.vy=Math.max(a.vy??0,5.2);
             }
@@ -1471,6 +1489,7 @@ export class Hazards {
     this.rogueDrones=(data.rogueDrones??[]).map(d=>{const copy={...structuredClone(d),weapon:ROGUE_DRONE_WEAPON};b.hnv1?.mind(copy);return copy;});
     b.hnv1?.mind(this.goat);
     this.trainHits.clear();
+    this._goatNovaHits.clear();
   }
 
   drawGoat(r,now) {

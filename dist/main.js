@@ -326,7 +326,15 @@ function button(label,style,action) {
   return element;
 }
 
+let activeFilmUrl=null;
+function revokeFilmUrl() {
+  if (!activeFilmUrl) return;
+  URL.revokeObjectURL(activeFilmUrl);
+  activeFilmUrl=null;
+}
+
 function showDialog(kind,heading,content,actions) {
+  revokeFilmUrl();
   dialogKind=kind;
   suspendInput();
   releasePointer();
@@ -341,6 +349,7 @@ function showDialog(kind,heading,content,actions) {
 }
 
 function hideDialog() {
+  revokeFilmUrl();
   dialogKind=null;
   dialog.hidden=true;
   updateOrientation();
@@ -641,16 +650,17 @@ async function runFilm(size,fps,support) {
   const done=document.createElement('div'), note=document.createElement('p');
   note.className='film-status';
   const actions=[];
+  let nextFilmUrl=null;
   if (result) {
-    const url=URL.createObjectURL(result.blob), link=document.createElement('a');
+    nextFilmUrl=URL.createObjectURL(result.blob);
+    const link=document.createElement('a');
     link.className='primary fullscreen-link';
-    link.href=url;
+    link.href=nextFilmUrl;
     link.download=result.name;
     link.textContent='MP4を保存（'+(result.blob.size/1048576).toFixed(0)+' MB）';
     note.textContent='書き出しが完了しました。\n'+FILM_SIZES[size].label+' · '+fps+' fps · '+clock(result.seconds)+'\n映像 '+result.video+
       ' · 音声 '+(result.audio ?? 'なし')+'\nカメラ：'+result.star+'（'+result.weapon+' · 撃破 '+result.kills+'）\n所要時間 '+clock(result.elapsed);
     actions.push(link,button('閉じる','secondary',()=>{
-      URL.revokeObjectURL(url);
       hideDialog();
       $('film').focus({preventScroll:true});
     }));
@@ -660,6 +670,7 @@ async function runFilm(size,fps,support) {
   }
   done.append(note);
   showDialog('film',result?'動画ができました':'書き出しエラー',done,actions);
+  activeFilmUrl=nextFilmUrl;
 }
 
 function resumeBattle() {
@@ -1040,8 +1051,10 @@ function mapSetup() {
 function drawMap() {
   if (!battle || !mapImage) return;
   const view=battle.cameraActor(), level=mapLevel==='auto'?(watchingAerial()?0:zoneOf(view.x)):Number(mapLevel);
+  const layerData=mapLayers[level];
+  if (!layerData) return;
   const cabin=level>=2?battle.cabinTrain(view.x):null;
-  const {indices,colors32,boundX,boundZ}=mapLayers[level];
+  const {indices,colors32,boundX,boundZ}=layerData;
   const ver=paint.version??-2;
   if (level!==lastMapLevel || ver!==lastMapPaintVersion) {
     const out=mapPixels32, owners=paint.owner;
@@ -1056,7 +1069,7 @@ function drawMap() {
   const outer=level===0 && zoneOf(view.x)===0 && (Math.abs(view.x)>boundX || Math.abs(view.z)>boundZ);
   $('map-floor').textContent=cabin?(cabin.connection?'直通トンネル':cabin.metro?'地下側 車内':'高架側 車内'):
     outer?'外周 '+Math.min(CITY_RADIUS,Math.round(Math.hypot(view.x,view.z)))+' m':
-    mapLevel==='auto' && view.ride && !watchingAerial()?'高架線':ZONES[level].name;
+    mapLevel==='auto' && view.ride && !watchingAerial()?'高架線':(ZONES[level]?.name ?? '');
   setText('map-cyan',paint.percent(0,level).toFixed(1));
   setText('map-amber',paint.percent(1,level).toFixed(1));
   for (const tab of mapTabs) tab.setAttribute('aria-pressed',String(tab.dataset.mapLevel===mapLevel));
@@ -1205,7 +1218,7 @@ function drawMap() {
         miniCtx.stroke();
       }
     }
-  } else {
+  } else if (cabin) {
     const open=cabin.train.stop && cabin.train.doorOpen>.70 && !cabin.failed();
     for (const side of [-1,1]) {
       miniCtx.fillStyle=side===cabin.line.doorSide && open?'#e5c180':'#78908b';
@@ -1244,6 +1257,17 @@ function drawMap() {
       miniCtx.lineTo(x+d[2]*3,z-d[0]*3);
       miniCtx.fill();
     }
+  }
+  for (const raider of battle.raiders?.live?.() ?? []) {
+    if (zoneOf(raider.x)!==level) continue;
+    const x=clamp(px(localX(raider.x)),6,mini.width-6),z=clamp(pz(raider.z),6,mini.height-6);
+    miniCtx.fillStyle='#d86cff';
+    miniCtx.strokeStyle='#22092e';
+    miniCtx.lineWidth=1.3;
+    miniCtx.beginPath();
+    miniCtx.arc(x,z,3.4,0,Math.PI*2);
+    miniCtx.fill();
+    miniCtx.stroke();
   }
 }
 
@@ -1285,7 +1309,7 @@ function updateAbilities(p) {
   superButton.classList.toggle('ready',superReady);
   const wait=Math.max(0,Math.ceil(p.droneReady-battle.clock));
   setText('drone-state',p.drone?'飛行中':wait>0?wait+'秒':'準備OK');
-  droneButton.disabled=!!p.drone || wait>0 || p.down>0 || !!p.ride || !!p.lift;
+  droneButton.disabled=!!p.drone || wait>0 || p.down>0 || !!p.ride || !!p.lift || !!p.car;
   droneButton.classList.toggle('ready',!droneButton.disabled);
   const sub=subweaponById(p.subId), subButton=$('sub-action');
   const subWait=Math.max(0,Math.ceil((p.subReady??0)-battle.clock));
@@ -1381,25 +1405,25 @@ function updateHud() {
   if (showGoat) {
     setText('boss-name',goat.name);
     $('boss-phase').textContent=goat.phase===4?'上位存在 · 神域超越':goat.phase===3?'上位存在 · 破滅':goat.phase===2?'上位存在 · 激昂':'上位存在 · 降臨';
-    const ratio=clamp(goat.hp/goat.maxHp,0,1);
+    const ratio=clamp(goat.hp/Math.max(1,goat.maxHp),0,1);
     $('boss-pct').textContent=Math.ceil(ratio*100)+'%';
     $('boss-bar').style.transform='scaleX('+ratio+')';
   } else if (boss.active) {
     setText('boss-name',boss.name);
     $('boss-phase').textContent='第'+boss.phase+'段階 · 黒塗 '+paint.percent(2).toFixed(1)+'%';
-    const ratio=boss.hp/boss.maxHp;
+    const ratio=clamp(boss.hp/Math.max(1,boss.maxHp),0,1);
     $('boss-pct').textContent=Math.ceil(ratio*100)+'%';
     $('boss-bar').style.transform='scaleX('+ratio+')';
   } else if (showTrainBoss) {
     setText('boss-name',tb.name);
     $('boss-phase').textContent='ステージ蹂躙ボス';
-    const ratio=clamp(tb.hp/tb.maxHp,0,1);
+    const ratio=clamp(tb.hp/Math.max(1,tb.maxHp),0,1);
     $('boss-pct').textContent=Math.ceil(ratio*100)+'%';
     $('boss-bar').style.transform='scaleX('+ratio+')';
   } else if (showHeli) {
     setText('boss-name',heli.name);
     $('boss-phase').textContent='無差別ミサイル';
-    const ratio=clamp(heli.hp/heli.maxHp,0,1);
+    const ratio=clamp(heli.hp/Math.max(1,heli.maxHp),0,1);
     $('boss-pct').textContent=Math.ceil(ratio*100)+'%';
     $('boss-bar').style.transform='scaleX('+ratio+')';
   }
@@ -1798,15 +1822,20 @@ function frame(now) {
   const dt=prevTime?clamp((now-prevTime)/1000,0,.36):0;
   prevTime=now;
   const width=arena.clientWidth, height=arena.clientHeight;
+  const running=state==='match' && !dialogKind && !rotationGate && !document.hidden;
   if (dialogKind && width===renderedWidth && height===renderedHeight) {
+    if (remote) {
+      remote.input(null,true);
+      remote.advance(now);
+      if (battle?.finished && state==='match') finish();
+    }
     requestAnimationFrame(frame);
     return;
   }
-  const running=state==='match' && !dialogKind && !rotationGate && !document.hidden;
   if (!dialogKind && !rotationGate) activeClock+=dt;
   // The world moves first and the camera follows in the same frame, so the
   // view never trails the crew by a frame.
-  if (remote && !dialogKind) {
+  if (remote) {
     remote.input(running?getInput():null,!running);
     remote.advance(now);
     if (battle.finished && state==='match') finish();
@@ -2029,6 +2058,7 @@ for (const name of ['pointerup','pointercancel','lostpointercapture']) {
 
 arena.addEventListener('webglcontextlost',event=>{
   event.preventDefault();
+  if (film) film.cancel();
   if (graphicsLost) return;
   graphicsLost=true;
   suspendInput();
@@ -2046,7 +2076,15 @@ arena.addEventListener('webglcontextrestored',()=>{
   if (!graphicsLost || !world) return;
   clearTimeout(graphicsTimeout);
   try {
+    const prevRefresh=renderer?.refreshInterval;
+    const prevRage=renderer?.bossRage??0;
+    const prevRain=renderer?.rainLevel??0;
+    const prevWet=renderer?.wetLevel??0;
     renderer=createRenderer();
+    if (prevRefresh) renderer.refreshInterval=prevRefresh;
+    renderer.bossRage=prevRage;
+    renderer.rainLevel=prevRain;
+    renderer.wetLevel=prevWet;
     applyQuality();
     world.rebuildRenderer(renderer,sceneData);
     renderer.configureWorld?.(world,paint);

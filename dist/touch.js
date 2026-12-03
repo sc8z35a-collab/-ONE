@@ -22,7 +22,10 @@ export class TouchControls {
     const document=arena.ownerDocument;
     document?.addEventListener('pointermove',event=>{
       const contact=this.contacts.get(event.pointerId);
-      if (contact && !contact.element.contains(event.target)) this.move(contact,event);
+      if (!contact) return;
+      let inside=false;
+      try { inside=!!contact.element.contains?.(event.target); } catch { inside=false; }
+      if (!inside) this.move(contact,event);
     },true);
     for (const type of ['pointerup','pointercancel']) {
       document?.addEventListener(type,event=>this.end(event.pointerId),true);
@@ -61,7 +64,11 @@ export class TouchControls {
   }
 
   move(contact,event) {
-    if (!this.enabled()) return;
+    if (!this.enabled()) {
+      contact.x=event.clientX;
+      contact.y=event.clientY;
+      return;
+    }
     if (contact.role==='move') this.moveStick(contact,event);
     const look=this.byRole.get('aim') ?? this.byRole.get('fire') ?? this.byRole.get('swim');
     if (contact===look) this.aim(event.clientX-contact.x,event.clientY-contact.y,true);
@@ -70,16 +77,21 @@ export class TouchControls {
   }
 
   beginStick(contact,event,rect) {
-    contact.radius=rect.width*.38;
+    contact.radius=Math.max(1,rect.width*.38);
     contact.cx=rect.left+rect.width*.5;
     contact.cy=rect.top+rect.height*.5;
     if (contact.element!==this.stick) {
       const field=this.arena.getBoundingClientRect();
-      contact.cx=event.clientX;
-      contact.cy=event.clientY;
-      this.stick.style.left=clamp(event.clientX-field.left-rect.width/2,8,field.width*.44-rect.width)+'px';
-      this.stick.style.top=clamp(event.clientY-field.top-rect.height/2,field.height*.40,field.height-rect.height-8)+'px';
+      const maxLeft=Math.max(8,field.width*.44-rect.width);
+      const minTop=Math.min(field.height*.40,Math.max(8,field.height-rect.height-8));
+      const maxTop=Math.max(minTop,field.height-rect.height-8);
+      const left=clamp(event.clientX-field.left-rect.width/2,8,maxLeft);
+      const top=clamp(event.clientY-field.top-rect.height/2,minTop,maxTop);
+      this.stick.style.left=left+'px';
+      this.stick.style.top=top+'px';
       this.stick.style.bottom='auto';
+      contact.cx=field.left+left+rect.width/2;
+      contact.cy=field.top+top+rect.height/2;
     }
     this.stick.classList.add('active');
     this.moveStick(contact,event);

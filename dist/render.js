@@ -104,7 +104,9 @@ function invertMat4Into(m, out = new Float32Array(16)) {
 
 export function view(eye, target) {
   const back = unit(sub(eye, target));
-  const right = unit(cross(UP, back));
+  const rawRight = cross(UP, back);
+  const rLen = Math.hypot(rawRight[0], rawRight[1], rawRight[2]);
+  const right = rLen > 1e-5 ? [rawRight[0] / rLen, rawRight[1] / rLen, rawRight[2] / rLen] : unit(cross([0, 0, 1], back));
   const up = cross(back, right);
   return new Float32Array([
     right[0], up[0], back[0], 0,
@@ -453,8 +455,9 @@ let _pLastPitch=NaN, _pCP=1, _pSP=0;
 // pre-solved (slotTop, slotSide, slotBot) packed into a0.w, a1.w, a2.w.
 export function packInstance(out,o,x,y,z,w,h,d,tint,kind,opts=EMPTY,shape=0,ensureCCW=false) {
   let r,g,b;
-  if (typeof tint==='number') {r=(tint>>16&255)*(1/255);g=(tint>>8&255)*(1/255);b=(tint&255)*(1/255);}
-  else {r=tint[0];g=tint[1];b=tint[2];}
+  if (tint==null) {r=1;g=1;b=1;}
+  else if (typeof tint==='number') {r=(tint>>16&255)*(1/255);g=(tint>>8&255)*(1/255);b=(tint&255)*(1/255);}
+  else {r=tint[0]??1;g=tint[1]??1;b=tint[2]??1;}
   let ax,ay,az,bx,by,bz,cx,cy,cz;
   const basis=opts.basis;
   if (basis) {
@@ -1786,19 +1789,27 @@ export class Renderer {
   }
 
   ensureMirrorShaders() {
-    if (this.sceneMirror) return;
+    if (this.sceneMirror) return true;
     const gl=this.gl;
-    this.sceneMirror = program(gl,SCENE_VERTEX,withDefines(MIRROR_FRAGMENT,'#define FAST_SLOT 1'));
-    this.sceneMirrorOpaque = program(gl,SCENE_VERTEX,withDefines(MIRROR_FRAGMENT,'#define FAST_SLOT 1\n#define MIRROR_OPAQUE 1'));
-    this.skyMirror = program(gl,FULLSCREEN_VERTEX,MIRROR_SKY_FRAGMENT);
-    this.um = uniforms(gl,this.sceneMirror,MIRROR_UNIFORMS);
-    this.umo = uniforms(gl,this.sceneMirrorOpaque,MIRROR_UNIFORMS);
-    this.sm = uniforms(gl,this.skyMirror,MIRROR_SKY_UNIFORMS);
-    for (const sh of [this.sceneMirror,this.sceneMirrorOpaque]) {
-      surfaceTable(gl,sh);
-      samplers(gl,sh,{uEnv:UNIT.env,uSurface:UNIT.surface,uSurfaceSmall:UNIT.small});
+    if (gl.isContextLost()) return false;
+    try {
+      this.sceneMirror = program(gl,SCENE_VERTEX,withDefines(MIRROR_FRAGMENT,'#define FAST_SLOT 1'));
+      this.sceneMirrorOpaque = program(gl,SCENE_VERTEX,withDefines(MIRROR_FRAGMENT,'#define FAST_SLOT 1\n#define MIRROR_OPAQUE 1'));
+      this.skyMirror = program(gl,FULLSCREEN_VERTEX,MIRROR_SKY_FRAGMENT);
+      this.um = uniforms(gl,this.sceneMirror,MIRROR_UNIFORMS);
+      this.umo = uniforms(gl,this.sceneMirrorOpaque,MIRROR_UNIFORMS);
+      this.sm = uniforms(gl,this.skyMirror,MIRROR_SKY_UNIFORMS);
+      for (const sh of [this.sceneMirror,this.sceneMirrorOpaque]) {
+        surfaceTable(gl,sh);
+        samplers(gl,sh,{uEnv:UNIT.env,uSurface:UNIT.surface,uSurfaceSmall:UNIT.small});
+      }
+      samplers(gl,this.skyMirror,{uEnv:UNIT.env});
+      return true;
+    } catch (error) {
+      console.warn('Mirror shaders unavailable',error);
+      this.sceneMirror=this.sceneMirrorOpaque=this.skyMirror=null;
+      return false;
     }
-    samplers(gl,this.skyMirror,{uEnv:UNIT.env});
   }
 
   ensureLiteShaders() {
@@ -1829,25 +1840,41 @@ export class Renderer {
   }
 
   ensureInteriorShader() {
-    if (this.archInterior) return;
+    if (this.archInterior) return true;
     const gl=this.gl;
-    // Only compile the ultra-lean 4-varying interior arch shader (~99% of interior
-    // geometry); remaining ramps/dynamics reuse the pre-compiled main scene shader,
-    // eliminating the multi-second first-entry interior shader compilation hitch.
-    this.archInterior=program(gl,ARCH_VERTEX,this.reducedShader?withDefines(ARCH_INTERIOR_FRAGMENT,'#define SAFE 1'):ARCH_INTERIOR_FRAGMENT);
-    this.uai=uniforms(gl,this.archInterior,ARCH_INTERIOR_UNIFORMS);
-    surfaceTable(gl,this.archInterior);
-    samplers(gl,this.archInterior,ARCH_INTERIOR_SAMPLERS);
+    if (gl.isContextLost()) return false;
+    try {
+      // Only compile the ultra-lean 4-varying interior arch shader (~99% of interior
+      // geometry); remaining ramps/dynamics reuse the pre-compiled main scene shader,
+      // eliminating the multi-second first-entry interior shader compilation hitch.
+      this.archInterior=program(gl,ARCH_VERTEX,this.reducedShader?withDefines(ARCH_INTERIOR_FRAGMENT,'#define SAFE 1'):ARCH_INTERIOR_FRAGMENT);
+      this.uai=uniforms(gl,this.archInterior,ARCH_INTERIOR_UNIFORMS);
+      surfaceTable(gl,this.archInterior);
+      samplers(gl,this.archInterior,ARCH_INTERIOR_SAMPLERS);
+      return true;
+    } catch (error) {
+      console.warn('Interior arch shader unavailable',error);
+      this.archInterior=null;
+      return false;
+    }
   }
 
   ensureCombinedOpaqueShader() {
-    if (this.sceneOpaque) return;
+    if (this.sceneOpaque) return true;
     const gl=this.gl;
-    const defs='#define FAST_SLOT 1\n#define OPAQUE_PURE 1\n#define USE_SHADOW0 1'+(this.reducedShader?'\n#define SAFE 1':'');
-    this.sceneOpaque=program(gl,withDefines(SCENE_VERTEX,'#define USE_SHADOW0 1'),withDefines(SCENE_FRAGMENT,defs));
-    this.uo=uniforms(gl,this.sceneOpaque,SCENE_UNIFORMS);
-    surfaceTable(gl,this.sceneOpaque);
-    samplers(gl,this.sceneOpaque,SCENE_SAMPLERS);
+    if (gl.isContextLost()) return false;
+    try {
+      const defs='#define FAST_SLOT 1\n#define OPAQUE_PURE 1\n#define USE_SHADOW0 1'+(this.reducedShader?'\n#define SAFE 1':'');
+      this.sceneOpaque=program(gl,withDefines(SCENE_VERTEX,'#define USE_SHADOW0 1'),withDefines(SCENE_FRAGMENT,defs));
+      this.uo=uniforms(gl,this.sceneOpaque,SCENE_UNIFORMS);
+      surfaceTable(gl,this.sceneOpaque);
+      samplers(gl,this.sceneOpaque,SCENE_SAMPLERS);
+      return true;
+    } catch (error) {
+      console.warn('Combined opaque shader unavailable',error);
+      this.sceneOpaque=null;
+      return false;
+    }
   }
 
   makeVAO(mesh) {
@@ -2063,11 +2090,11 @@ export class Renderer {
   }
 
   prepareEffects() {
-    if (this.effectsUnavailable) return false;
+    const gl=this.gl;
+    if (this.effectsUnavailable || gl.isContextLost()) return false;
     const plan=[{size:1536,radius:21,every:1},{size:1024,radius:105,every:8}];
     if (this.shadowBuffer && this.cascades?.length===plan.length) return true;
     this.releaseShadows();
-    const gl=this.gl;
     for (const [i,{size,radius,every}] of plan.entries()) {
       const edge=Math.min(size,this.textureLimit||size);
       const texture=this.depthTexture(edge,edge), buffer=gl.createFramebuffer();
@@ -2119,15 +2146,15 @@ export class Renderer {
     gl.deleteTexture(this.mirrorDepthTex??null);
     gl.deleteRenderbuffer(this.mirrorDepth??null);
     this.mirrorBuffer=this.mirrorGBuffer=this.mirrorTexture=this.mirrorG0=this.mirrorG1=this.mirrorDepthTex=this.mirrorDepth=null;
-    this.effectsUnavailable=true;
+    if (!gl.isContextLost()) this.effectsUnavailable=true;
     return false;
   }
 
   // Planar reflection for wet asphalt, puddles and liquid ink at street level.
   // Allocates a 2-MRT Deferred Mirror G-Buffer (G0/G1 + Depth24) + color-only target.
   prepareMirror(width,height) {
-    if (this.mirrorUnavailable) return false;
     const gl=this.gl;
+    if (this.mirrorUnavailable || width<2 || height<2 || gl.isContextLost()) return false;
     if (!this.mirrorBuffer) {
       this.mirrorBuffer=gl.createFramebuffer();
       this.mirrorGBuffer=gl.createFramebuffer();
@@ -2174,7 +2201,7 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindRenderbuffer(gl.RENDERBUFFER,null);
     if (!ok) {
-      this.mirrorUnavailable=true;
+      if (!gl.isContextLost()) this.mirrorUnavailable=true;
       return false;
     }
     this.mirrorSize=[width,height];
@@ -2214,10 +2241,10 @@ export class Renderer {
   }
 
   preparePost(width,height) {
-    if (!this.floatTargets || this.postUnavailable) return false;
+    if (!this.floatTargets || this.postUnavailable || width<16 || height<16 || this.gl.isContextLost()) return false;
     this.post??=this.createPost();
     if (!this.post) {
-      this.postUnavailable=true;
+      if (!this.gl.isContextLost()) this.postUnavailable=true;
       return false;
     }
     if (this.post.w===width && this.post.h===height) return true;
@@ -2263,11 +2290,12 @@ export class Renderer {
 
   sizePost(width,height) {
     const gl=this.gl, post=this.post;
+    if (width<16 || height<16 || gl.isContextLost()) return false;
     this.releasePost();
     const fail=()=>{
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       this.releasePost();
-      this.postUnavailable=true;
+      if (!gl.isContextLost()) this.postUnavailable=true;
       return false;
     };
     post.color=this.postTexture(width,height,gl.RGBA16F,gl.HALF_FLOAT,gl.LINEAR);
@@ -3209,9 +3237,25 @@ export class Renderer {
     const hasLod=!!(hi && lo && this.vaos[type].hasLod);
     const loStartF=batch.bakedCurvedLo?'bloStart':'bfStart';
     const loCountF=batch.bakedCurvedLo?'bloCount':'bfCount';
-    const hiS=this._runStarts, hiE=this._runEnds;
-    const loS=this._runStartsLo ?? (this._runStartsLo=new Int32Array(4096));
-    const loE=this._runEndsLo ?? (this._runEndsLo=new Int32Array(4096));
+    let hiS=this._runStarts, hiE=this._runEnds;
+    let loS=this._runStartsLo ?? (this._runStartsLo=new Int32Array(4096));
+    let loE=this._runEndsLo ?? (this._runEndsLo=new Int32Array(4096));
+    const pushHi=(a,b)=>{
+      if (hiN>=hiS.length) {
+        const nextS=new Int32Array(hiS.length*2), nextE=new Int32Array(hiE.length*2);
+        nextS.set(hiS); nextE.set(hiE);
+        hiS=this._runStarts=nextS; hiE=this._runEnds=nextE;
+      }
+      hiS[hiN]=a; hiE[hiN++]=b;
+    };
+    const pushLo=(a,b)=>{
+      if (loN>=loS.length) {
+        const nextS=new Int32Array(loS.length*2), nextE=new Int32Array(loE.length*2);
+        nextS.set(loS); nextE.set(loE);
+        loS=this._runStartsLo=nextS; loE=this._runEndsLo=nextE;
+      }
+      loS[loN]=a; loE[loN++]=b;
+    };
     let hiN=0, hiA=0, hiB=0, loN=0, loA=0, loB=0;
     for (let i=0;i<chunks.length;i++) {
       const chunk=chunks[i];
@@ -3228,14 +3272,14 @@ export class Renderer {
       if (!cnt) continue;
       if (want) {
         if (st===loB) loB=st+cnt;
-        else {if (loB>loA && loN<loS.length) {loS[loN]=loA; loE[loN++]=loB;} loA=st; loB=st+cnt;}
+        else {if (loB>loA) pushLo(loA,loB); loA=st; loB=st+cnt;}
       } else {
         if (st===hiB) hiB=st+cnt;
-        else {if (hiB>hiA && hiN<hiS.length) {hiS[hiN]=hiA; hiE[hiN++]=hiB;} hiA=st; hiB=st+cnt;}
+        else {if (hiB>hiA) pushHi(hiA,hiB); hiA=st; hiB=st+cnt;}
       }
     }
-    if (hiB>hiA && hiN<hiS.length) {hiS[hiN]=hiA; hiE[hiN++]=hiB;}
-    if (loB>loA && loN<loS.length) {loS[loN]=loA; loE[loN++]=loB;}
+    if (hiB>hiA) pushHi(hiA,hiB);
+    if (loB>loA) pushLo(loA,loB);
     if (hiN && hi) this._drawBakedRuns(hi,hiS,hiE,hiN);
     if (loN && lo) this._drawBakedRuns(lo,loS,loE,loN);
   }
@@ -3385,7 +3429,9 @@ export class Renderer {
       canvas.height=h;
     }
     const direction = unit(sub(camera.target,camera.eye));
-    const right = unit(cross(direction,UP));
+    const rawRight = cross(direction,UP);
+    const rLen = Math.hypot(rawRight[0],rawRight[1],rawRight[2]);
+    const right = rLen>1e-5?[rawRight[0]/rLen,rawRight[1]/rLen,rawRight[2]/rLen]:unit(cross(direction,[0,0,1]));
     const up = cross(right,direction);
     this._lastDir=direction;
     this._lastRight=right;
@@ -3639,7 +3685,11 @@ export class Renderer {
         this.upload(pair.dynamicShadow);
       }
     }
-    this.ensureMirrorShaders();
+    if (!this.ensureMirrorShaders()) {
+      gl.cullFace(gl.BACK);
+      if (useScissor) gl.disable(gl.SCISSOR_TEST);
+      return;
+    }
     gl.viewport(0,0,w,h);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
@@ -4150,10 +4200,9 @@ export class Renderer {
       this.drawSceneStage(eye,planes,settings,'fullLo',useOcc);
       gl.useProgram(this.archOutdoor);
       this.drawArchStage(eye,planes,settings,'archLo',useOcc,true,true);
-    } else if (this.interior>=.999 && !this.mergeStairs) {
+    } else if (this.interior>=.999 && !this.mergeStairs && this.ensureInteriorShader()) {
       this._archDynHandled=false;
       this._triHandledInArch=false;
-      this.ensureInteriorShader();
       gl.useProgram(this.archInterior);
       this.bindArchInteriorUniforms(this.uai,w,h,vp,eye,paint,hdr);
       gl.depthMask(false);
@@ -4172,10 +4221,10 @@ export class Renderer {
     } else {
       this._archDynHandled=false;
       this._triHandledInArch=false;
-      this.ensureCombinedOpaqueShader();
-      gl.useProgram(this.sceneOpaque);
-      this.active=this.uo;
-      this.bindSceneUniforms(this.uo,w,h,vp,paint,clock,hdr);
+      const useOpaque=this.ensureCombinedOpaqueShader();
+      gl.useProgram(useOpaque?this.sceneOpaque:this.scene);
+      this.active=useOpaque?this.uo:this.u;
+      this.bindSceneUniforms(this.active,w,h,vp,paint,clock,hdr);
       gl.depthMask(false);
       gl.depthFunc(gl.EQUAL);
       this.drawSceneStage(eye,planes,settings,'opaqueHi',useOcc);
@@ -4450,6 +4499,7 @@ export class Renderer {
 
   project(point) {
     const m = this.vp;
+    if (!m) return null;
     const [x,y,z] = point;
     const w = m[3]*x+m[7]*y+m[11]*z+m[15];
     if (w < .1) return null;

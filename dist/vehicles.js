@@ -360,19 +360,24 @@ export class Vehicles {
       [car.x-rx*sideDist,car.z-rz*sideDist],
       [car.x+rx*sideDist,car.z+rz*sideDist],
       [car.x-fx*(car.w*.5+.85),car.z-fz*(car.w*.5+.85)],
-      [car.x+fx*(car.w*.5+.85),car.z+fz*(car.w*.5+.85)],
-      [car.x,car.z]
+      [car.x+fx*(car.w*.5+.85),car.z+fz*(car.w*.5+.85)]
     ];
-    let ex=car.x, ey=car.y, ez=car.z;
+    let ex=car.x, ey=car.y+car.h+.05, ez=car.z, placed=false;
     for (const [cx,cz] of candidates) {
       const fl=b.world.support(cx,car.y+.6,cz);
       if (Math.abs(fl.y-car.y)>1.2) continue;
+      const probe={x:cx,y:fl.y,z:cz,radius:.4,height:1.72};
       if (!b.world.blocked(cx,fl.y+.03,cz,.4,1.72) && !b.stage.blocked(cx,fl.y+.03,cz,.4,1.72) &&
-          !this.blocked(cx,fl.y+.03,cz,.4,1.72,car)) {
+          b.stage.canEnter(actor,cx,fl.y,cz) &&
+          !this.blocked(cx,fl.y+.03,cz,.4,1.72,car) &&
+          !b.transit?.blocksActor?.(probe) && !b.metro?.blocksActor?.(probe) &&
+          !b.hazards?.blocksTrainBoss?.(cx,fl.y+.03,cz,.4,1.72)) {
         ex=cx; ey=fl.y; ez=cz;
+        placed=true;
         break;
       }
     }
+    if (!placed && b.world.blocked(ex,ey+.03,ez,.4,1.72)) ey=car.y;
     car.driver=null;
     car.braking=false;
     car.drifting=false;
@@ -438,7 +443,10 @@ export class Vehicles {
     const b=this.battle;
     const driver=car.driver;
     const cx=car.x, cy=car.y, cz=car.z;
-    const team=source?.team ?? (car.stainTeam>=0?car.stainTeam:-1);
+    const rawTeam=source?.team ?? (car.stainTeam>=0?car.stainTeam:-1);
+    const team=(rawTeam===0 || rawTeam===1)?rawTeam:-1;
+    const paintTeam=(rawTeam===0 || rawTeam===1 || rawTeam===2)?rawTeam:-1;
+    const fxTeam=team>=0?team:1;
     car.alive=false;
     car.hp=0;
     car.stain=1;
@@ -453,13 +461,13 @@ export class Vehicles {
     }
     // Massive ink splash & multi-layered shockwave rings
     const floor=b.world.floor(cx,cz);
-    if (team>=0 && b.paint.hasSurface(cx,cz,floor.layer)) {
-      const painted=b.paint.stampGround(cx,cz,6.2*PAINT_RADIUS_FACTOR,team,floor.layer,0,.095);
+    if (paintTeam>=0 && b.paint.hasSurface(cx,cz,floor.layer)) {
+      const painted=b.paint.stampGround(cx,cz,6.2*PAINT_RADIUS_FACTOR,paintTeam,floor.layer,0,.095);
       if (source && source.team>=0) source.painted=(source.painted??0)+painted;
     }
     b.burst([cx,cy+1.1,cz],team,42,8.4);
-    b.addInkImpact?.({p:[cx,cy+1.25,cz],team:Math.max(0,team),kind:2});
-    b.abilities.rings.push({x:cx,y:floor.y+.08,z:cz,r:CAR_EXPLOSION_RADIUS,team:Math.max(0,team),until:b.clock+.82});
+    b.addInkImpact?.({p:[cx,cy+1.25,cz],team:fxTeam,kind:2});
+    b.abilities.rings.push({x:cx,y:floor.y+.08,z:cz,r:CAR_EXPLOSION_RADIUS,team:fxTeam,until:b.clock+.82});
     b.abilities.rings.push({x:cx,y:floor.y+.14,z:cz,r:CAR_EXPLOSION_RADIUS*.6,team:1,until:b.clock+.52});
     b.callbacks.sound?.('bossDown');
     b.stage.damageArea(b,source ?? {team},cx,cy,cz,CAR_EXPLOSION_RADIUS,CAR_EXPLOSION_DAMAGE*.8);
@@ -475,7 +483,7 @@ export class Vehicles {
     ];
     for (let i=0;i<victims.length;i++) {
       const target=victims[i];
-      if (!sameLevel(target.x,cx) || (target.down??0)>0 || target.ride || target.lift) continue;
+      if (!sameLevel(target.x,cx) || (target.down??0)>0 || target.ride || target.lift || target.car) continue;
       if (source && source.team>=0 && target.team===source.team && target!==driver) continue;
       const dx=target.x-cx, dz=target.z-cz, dist=Math.hypot(dx,dz);
       if (dist>CAR_EXPLOSION_RADIUS || Math.abs(target.y-cy)>4.2) continue;
@@ -739,11 +747,17 @@ export class Vehicles {
       const car=this.cars[i];
       if (!car.alive) {
         if (car.respawnAt>0 && b.elapsed>=car.respawnAt) {
-          const occupied=b.actors.some(a=>a.down<=0 && sameLevel(a.x,car.spawnX) && Math.hypot(a.x-car.spawnX,a.z-car.spawnZ)<3.2) ||
+          const fl=b.world.floor(car.spawnX,car.spawnZ);
+          const r=car.d*.46;
+          const occupied=!!fl.sinkhole ||
+            b.world.blocked(car.spawnX,fl.y+.05,car.spawnZ,r,car.h) ||
+            b.stage.blocked(car.spawnX,fl.y+.05,car.spawnZ,r,car.h) ||
+            !!b.hazards?.blocksTrainBoss?.(car.spawnX,fl.y+.05,car.spawnZ,r,car.h) ||
+            b.actors.some(a=>a.down<=0 && sameLevel(a.x,car.spawnX) && Math.hypot(a.x-car.spawnX,a.z-car.spawnZ)<3.2) ||
             this.cars.some(o=>o!==car && o.alive && Math.hypot(o.x-car.spawnX,o.z-car.spawnZ)<4.2);
           if (!occupied) {
             Object.assign(car,{
-              x:car.spawnX,y:car.spawnY,z:car.spawnZ,yaw:car.spawnYaw,
+              x:car.spawnX,y:fl.y,z:car.spawnZ,yaw:car.spawnYaw,
               vx:0,vz:0,speed:0,steer:0,pitch:0,roll:0,driftAngle:0,susY:0,susVel:0,
               rpm:900,gear:1,throttle:0,braking:false,drifting:false,driftCharge:0,boostFlame:0,impactShake:0,
               alive:true,hp:car.maxHp,stain:0,stainTeam:-1,ownerTeam:-1,driver:null,respawnAt:0
@@ -820,9 +834,21 @@ export class Vehicles {
     }));
   }
 
+  _recomputeMaxY() {
+    let maxCarY=0;
+    for (let i=0;i<this.cars.length;i++) {
+      const c=this.cars[i];
+      if (!c.alive) continue;
+      const topY=c.y+c.h;
+      if (topY>maxCarY) maxCarY=topY;
+    }
+    this._maxCarY=maxCarY+.35;
+  }
+
   applySnapshot(rows) {
     if (!Array.isArray(rows)) return;
     for (const a of this.battle.actors) a.car=null;
+    for (const c of this.cars) c.driver=null;
     for (let i=0;i<rows.length;i++) {
       const s=rows[i], car=this.byId(s.id) ?? this.cars[i];
       if (!car) continue;
@@ -830,6 +856,7 @@ export class Vehicles {
       car.driver=s.driverIndex>=0?this.battle.actors[s.driverIndex]??null:null;
       if (car.driver) car.driver.car=car;
     }
+    this._recomputeMaxY();
   }
 
   checkpoint() {
@@ -846,6 +873,7 @@ export class Vehicles {
   restoreCheckpoint(rows) {
     if (!Array.isArray(rows)) return;
     for (const a of this.battle.actors) a.car=null;
+    for (const c of this.cars) c.driver=null;
     for (let i=0;i<rows.length;i++) {
       const s=rows[i], car=this.byId(s.id) ?? this.cars[i];
       if (!car) continue;
@@ -853,6 +881,7 @@ export class Vehicles {
       car.driver=s.driverIndex>=0?this.battle.actors[s.driverIndex]??null:null;
       if (car.driver) car.driver.car=car;
     }
+    this._recomputeMaxY();
     this.ramHits.clear();
   }
 

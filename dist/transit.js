@@ -22,10 +22,11 @@ const legLength=(line,fromSide)=>line.loop?(fromSide<0?2*line.x:LOOP_LENGTH-2*li
 const nearestDoor=x=>TRAIN_DOORS.reduce((a,b)=>Math.abs(a-x)<Math.abs(b-x)?a:b);
 const lineSpeed=level=>level===1?10.4:11.25;
 function runningSpeed(speed,distance,adhesion,limit,dt) {
-  const goal=Math.min(limit,Math.sqrt(2*3.4*adhesion*distance));
+  const dist=Math.max(0,distance), adh=Math.max(0,adhesion);
+  const goal=Math.min(limit,Math.sqrt(2*3.4*adh*dist));
   const rate=speed<goal?2.61:4.25;
-  const next=mix(speed,goal,clamp(dt*rate*adhesion,0,1));
-  return distance<.21?Math.max(next,.62):next;
+  const next=mix(speed,goal,clamp(dt*rate*adh,0,1));
+  return dist<.21?Math.max(next,.62):next;
 }
 
 function estimateRun(distance,speed,wetness,limit) {
@@ -147,7 +148,13 @@ export class Transit {
       this.connection=null;
       this.train=freshTrain(-1,this.line);
       this.integrity=this.line.integrity ?? 720;
+      this.alert='';
       this.alertUntil=0;
+      this.boardedAt=-Infinity;
+      this.cabinGlassAt=null;
+      this.posedTrain=null;
+      this._pose=null;
+      this.runEstimate=null;
     }
     while (clock-this.time>1e-8) {
       const dt=Math.min(.05,clock-this.time);
@@ -211,6 +218,8 @@ export class Transit {
     const t=this.train, line=this.line;
     t.viewDirection=mix(t.viewDirection,t.direction,1-Math.exp(-dt*2.4));
     if (t.berserk) {
+      this.connection=null;
+      t.routePitch=0;
       t.stop=0;
       t.doorOpen=0;
       t.phase='drive';
@@ -322,7 +331,9 @@ export class Transit {
     const load=clamp(Math.max(left,right)*15,0,1);
     t.wetness=mix(t.wetness,load,1-Math.exp(-dt*5.6));
     const returning=t.phase==='return', destination=returning || line.loop?t.destination??t.direction:t.direction;
-    const target=destination*line.x, distance=line.loop?loopAhead(t.x,target):Math.abs(target-t.x);
+    const target=destination*line.x;
+    if (!line.loop && Math.abs(target-t.x)>.037) t.direction=Math.sign(target-t.x) || t.direction;
+    const distance=line.loop?loopAhead(t.x,target):Math.abs(target-t.x);
     const adhesion=1-.66*t.wetness;
     t.speed=runningSpeed(t.speed,distance,adhesion,returning?4.8:lineSpeed(this.section),dt);
     const bias=clamp((right-left)*22,-1,1);

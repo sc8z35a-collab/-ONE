@@ -575,6 +575,11 @@ export class Geometry {
     }
   }
 
+  isShapeDisabled(id) {
+    if (!(id>=0)) return false;
+    return !!(this._disabled?.[id] || this.shapes[id]?.disabled);
+  }
+
   track(renderer) {
     const geometry=this;
     return {
@@ -672,8 +677,8 @@ export class Geometry {
       }
     } else {
       const mark=++this.sequence;
-      const stepX=dx>0?1:dx<0?-1:0, stepZ=dz>0?1:dz<0?-1:0;
-      const tDeltaX=stepX?CELL/Math.abs(dx):Infinity, tDeltaZ=stepZ?CELL/Math.abs(dz):Infinity;
+      const stepX=invDx>0?1:invDx<0?-1:0, stepZ=invDz>0?1:invDz<0?-1:0;
+      const tDeltaX=stepX?CELL*Math.abs(invDx):Infinity, tDeltaZ=stepZ?CELL*Math.abs(invDz):Infinity;
       let nx=stepX?((x+(stepX>0?1:0))*CELL-sx)*invDx:Infinity;
       let nz=stepZ?((z+(stepZ>0?1:0))*CELL-sz)*invDz:Infinity;
       const cells=Math.abs(exCell-x)+Math.abs(ezCell-z)+3;
@@ -756,8 +761,8 @@ export class Geometry {
       return false;
     }
     const mark=++this.sequence;
-    const stepX=dx>0?1:dx<0?-1:0, stepZ=dz>0?1:dz<0?-1:0;
-    const tDeltaX=stepX?CELL/Math.abs(dx):Infinity, tDeltaZ=stepZ?CELL/Math.abs(dz):Infinity;
+    const stepX=invDx>0?1:invDx<0?-1:0, stepZ=invDz>0?1:invDz<0?-1:0;
+    const tDeltaX=stepX?CELL*Math.abs(invDx):Infinity, tDeltaZ=stepZ?CELL*Math.abs(invDz):Infinity;
     let nx=stepX?((x+(stepX>0?1:0))*CELL-sx)*invDx:Infinity;
     let nz=stepZ?((z+(stepZ>0?1:0))*CELL-sz)*invDz:Infinity;
     const cells=Math.abs(exCell-x)+Math.abs(ezCell-z)+3;

@@ -104,7 +104,7 @@ export class Abilities {
   }
 
   canActivate(actor) {
-    return actor.down<=0 && !actor.lift && !actor.ride && !actor.cloneOf && actor.superCharge>=100 && (actor.superUntil??0)<=this.battle.clock &&
+    return actor.down<=0 && !actor.lift && !actor.ride && !actor.car && !actor.cloneOf && actor.superCharge>=100 && (actor.superUntil??0)<=this.battle.clock &&
       (actor.weapon.special!=='giant' || !this.battle.bodyBlocked(actor,.64,giantHeight(actor.x)));
   }
 
@@ -144,7 +144,7 @@ export class Abilities {
   }
 
   canDeployShield(actor) {
-    return !!actor?.isPlayer && actor.down<=0 && !actor.lift && !actor.ride && !actor.cloneOf &&
+    return !!actor?.isPlayer && actor.down<=0 && !actor.lift && !actor.ride && !actor.car && !actor.cloneOf &&
       !(actor.pShield>0 && (actor.pShieldUntil??0)>this.battle.clock) && (actor.pShieldReady??0)<=this.battle.clock;
   }
 
@@ -199,7 +199,7 @@ export class Abilities {
     const list=[];
     for (let i=0;i<b.actors.length;i++) {
       const other=b.actors[i];
-      if (other.team!==team && other.down<=0 && !other.ride && !other.lift && zoneOf(other.x)===z) list.push(other);
+      if (other.team!==team && other.down<=0 && !other.ride && !other.lift && !other.car && zoneOf(other.x)===z) list.push(other);
     }
     if (team>=0) {
       for (let i=0;i<b.raiders.members.length;i++) {
@@ -216,38 +216,15 @@ export class Abilities {
   }
 
   enemiesView(team,atX) {
-    const b=this.battle, z=zoneOf(atX), clk=b.clock;
+    const b=this.battle, z=zoneOf(atX);
     const teamIdx=team===0?0:team===1?1:team===2?2:3;
     const slot=(teamIdx<<2)|z;
     const cache=this._eCache ?? (this._eCache=Array.from({length:16},()=>[]));
-    const stamps=this._eStamps ?? (this._eStamps=new Float64Array(16).fill(-1));
-    const sigs=this._eSigs ?? (this._eSigs=new Int32Array(16).fill(-1));
-    const hzObj=b.hazards;
-    const sig=(b.actors.length)
-      | ((b.raiders.members.length&31)<<6)
-      | ((b.boss.active?1:0)<<11)
-      | ((hzObj?.goat?.active?1:0)<<12)
-      | ((hzObj?.heli?.active?1:0)<<13)
-      | (((hzObj?.snipers?.length??0)&31)<<14)
-      | (((hzObj?.rogueDrones?.length??0)&63)<<19);
     const list=cache[slot];
-    if (stamps[slot]===clk && sigs[slot]===sig) {
-      let w=0;
-      for (let i=0;i<list.length;i++) {
-        const e=list[i];
-        if ((e.down??0)>0 || e.active===false || e.ride || e.lift || zoneOf(e.x)!==z) continue;
-        if (w!==i) list[w]=e;
-        w++;
-      }
-      list.length=w;
-      return list;
-    }
-    stamps[slot]=clk;
-    sigs[slot]=sig;
     list.length=0;
     for (let i=0;i<b.actors.length;i++) {
       const other=b.actors[i];
-      if (other.team!==team && other.down<=0 && !other.ride && !other.lift && zoneOf(other.x)===z) list.push(other);
+      if (other.team!==team && other.down<=0 && !other.ride && !other.lift && !other.car && zoneOf(other.x)===z) list.push(other);
     }
     if (team>=0) {
       for (let i=0;i<b.raiders.members.length;i++) {
@@ -255,6 +232,7 @@ export class Abilities {
         if (raider.active && !raider.ride && !raider.lift && zoneOf(raider.x)===z) list.push(raider);
       }
       if (b.boss.active && zoneOf(b.boss.x)===z) list.push(b.boss);
+      const hzObj=b.hazards;
       if (hzObj) {
         const hz=hzObj.targetsView?hzObj.targetsView(z):hzObj.targets(atX);
         for (let i=0;i<hz.length;i++) list.push(hz[i]);
@@ -265,7 +243,7 @@ export class Abilities {
 
   area(actor,x,y,z,radius,damage,hitCounts,ink=false) {
     const b=this.battle;
-    b.damageMetro(x,y,z,radius,damage);
+    b.damageMetro(x,y,z,radius,damage,actor);
     b.stage.damageArea(b,actor,x,y,z,radius,damage);
     b.vehicles?.damageArea(x,y,z,radius,damage,actor);
     const origin=[x,y+.28,z], shift=stairNeighborShift(x,z,radius);
@@ -276,7 +254,7 @@ export class Abilities {
       const distance=Math.hypot(targetX-x,enemy.z-z);
       if (Math.abs(enemy.y-y)>2.6 || distance>radius+(enemy.isBoss?1.2:0)) continue;
       if (hitCounts && (hitCounts.get(enemy)||0)>=2) continue;
-      const point=[enemy.x,enemy.y+(enemy.isBoss?2.2:enemy.swimming?.36:.74),enemy.z];
+      const point=[enemy.x,enemy.y+(enemy.isRogueDrone?0:enemy.isGoat?1.5:enemy.isHeli?1.05:enemy.isBoss?2.2:enemy.swimming?.36:.74),enemy.z];
       const target=[targetX,point[1],point[2]];
       if (otherLevel && !stairRay(origin,target) || b.traceShot(origin,target,true)?.t<.95) continue;
       const amount=ink?damage*(1-.44*Math.min(1,distance/radius)):damage;
@@ -289,7 +267,7 @@ export class Abilities {
 
   summon(actor) {
     const b=this.battle;
-    if (actor.down>0 || actor.ride || actor.lift || actor.drone || actor.cloneOf || actor.droneReady>b.clock) return false;
+    if (actor.down>0 || actor.ride || actor.lift || actor.car || actor.drone || actor.cloneOf || actor.droneReady>b.clock) return false;
     const drone={owner:actor,x:actor.x,z:actor.z,y:actor.y+1.55,yaw:actor.yaw,turn:0,spray:0,gun:.55,flash:-9,
       until:b.clock+DRONE_LIFETIME};
     actor.drone=drone;
@@ -305,8 +283,9 @@ export class Abilities {
     const b=this.battle, from=[d.x,d.y-.2,d.z];
     let best=null, nearest=DRONE_WEAPON.range;
     for (const enemy of this.enemies(d.owner,d.x)) {
-      if (enemy.shield>0) continue;
-      const point=[enemy.x,enemy.y+(enemy.isBoss?2.2:enemy.swimming?.36:.9),enemy.z];
+      if (enemy.shield>0 || enemy.car) continue;
+      const heightOffset=enemy.isRogueDrone?0:enemy.isGoat?1.5:enemy.isHeli?1.05:enemy.isBoss?2.2:enemy.swimming?.36:.9;
+      const point=[enemy.x,enemy.y+heightOffset,enemy.z];
       const range=Math.hypot(point[0]-from[0],point[1]-from[1],point[2]-from[2]);
       if (range>=nearest || range<.8 || b.traceShot(from,point,true) || b.subweapons.block(from,point,d.owner.team)) continue;
       nearest=range;

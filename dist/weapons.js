@@ -100,7 +100,7 @@ export const HELI_MISSILE_WEAPON={id:'heli_missile',name:'マルチミサイル�
 const SPECIAL_SHOT_WEAPONS={[DRONE_WEAPON.id]:DRONE_WEAPON,[CHEATER_WEAPON.id]:CHEATER_WEAPON,
   [SNIPER_WEAPON.id]:SNIPER_WEAPON,[ROGUE_DRONE_WEAPON.id]:ROGUE_DRONE_WEAPON,[TRAIN_BOSS_WEAPON.id]:TRAIN_BOSS_WEAPON,
   [GOAT_WEAPON.id]:GOAT_WEAPON,[HELI_MISSILE_WEAPON.id]:HELI_MISSILE_WEAPON};
-export const shotWeaponById=id=>SPECIAL_SHOT_WEAPONS[id] ?? weaponById(id);
+export const shotWeaponById=id=>(Object.hasOwn(SPECIAL_SHOT_WEAPONS,id)?SPECIAL_SHOT_WEAPONS[id]:null) ?? weaponById(id);
 
 export function shotTravel(weapon,horizontal,rangeFactor=1,power=1) {
   const range=weapon.range*rangeFactor*(weapon.charge?.38+.62*power:1);

@@ -25,7 +25,7 @@ function recordTrainTemplate(fn) {
       const sx=ry*uz-rz*uy, sy=rz*ux-rx*uz, sz=rx*uy-ry*ux;
       const sl=Math.hypot(sx,sy,sz)||1;
       const bx0=sx/sl, bx1=sy/sl, bx2=sz/sl;
-      const bz0=uy*bx2-uz*bx1, bz1=uz*bx0-ux*bx2, bz2=ux*bx1-uy*bx0;
+      const bz0=bx1*uz-bx2*uy, bz1=bx2*ux-bx0*uz, bz2=bx0*uy-bx1*ux;
       this.add(opts.shape??'box',(a[0]+b[0])*.5,(a[1]+b[1])*.5,(a[2]+b[2])*.5,width,len,depth,tint,kind,
         {dynamic:true,basis:[[bx0,bx1,bx2],[ux,uy,uz],[bz0,bz1,bz2]]});
     },
@@ -105,7 +105,12 @@ export function drawTrain(r,t,clock,line=RAIL) {
       const baseY=line.y+t.lift;
       const baseZ=path?path.z+t.lateral:line.z+t.lateral;
       let winHash=0;
-      if (t.windows) {for (const k in t.windows) winHash=winHash*31+(t.windows[k]|0);}
+      if (t.windows) {
+        for (const k in t.windows) {
+          for (let i=0;i<k.length;i++) winHash=(Math.imul(winHash,31)+k.charCodeAt(i))|0;
+          winHash=(Math.imul(winHash,31)+Math.round((t.windows[k]||0)*100))|0;
+        }
+      }
       const key=`${t.doorOpen}|${t.direction}|${t.phase==='recover'?1:0}|${line.cabinX}|${line.doorSide}|${line.gauge}|${line.integrity?1:0}|${winHash}`;
       let tpl=t._rigidTpl;
       if (!tpl || tpl.key!==key) {
@@ -129,14 +134,13 @@ export function drawTrain(r,t,clock,line=RAIL) {
         for (let b=0;b<buckets.length;b++) {
           const [type,,dst]=buckets[b];
           if (moved) {
+            for (let o=0;o<dst.length;o+=STRIDE) {dst[o+12]+=ddx; dst[o+13]+=ddy; dst[o+14]+=ddz;}
             const sp=dst._split;
             if (sp) {
               for (const subArr of [sp.arch,sp.vfx,sp.full]) {
                 if (!subArr) continue;
                 for (let o=0;o<subArr.length;o+=STRIDE) {subArr[o+12]+=ddx; subArr[o+13]+=ddy; subArr[o+14]+=ddz;}
               }
-            } else {
-              for (let o=0;o<dst.length;o+=STRIDE) {dst[o+12]+=ddx; dst[o+13]+=ddy; dst[o+14]+=ddz;}
             }
           }
           r.addPacked(type,dst,baseX,baseY+2.4,baseZ,11.5);

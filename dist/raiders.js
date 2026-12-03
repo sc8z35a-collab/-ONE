@@ -22,8 +22,19 @@ export class Raiders {
     this.retreatAt=0;
   }
 
+  dropChip(holder) {
+    const b=this.battle;
+    if (b.chip?.owner===holder) {
+      b.chip.owner=null;
+      b.chip.x=holder.x;
+      b.chip.y=b.world.floor(holder.x,holder.z).y;
+      b.chip.z=holder.z;
+    }
+  }
+
   spawn() {
     const b=this.battle;
+    if (b.chip?.owner && this.members.includes(b.chip.owner)) this.dropChip(b.chip.owner);
     this.members=[];
     this.wave++;
     for (let i=0;i<4;i++) {
@@ -66,6 +77,7 @@ export class Raiders {
     if (a.hp<=0) {
       a.active=false;
       a.down=Infinity;
+      this.dropChip(a);
       if (source) source.kills++;
       const b=this.battle;
       b.events.unshift({label:(source?.name ?? '襲撃')+'  ▸  '+a.name,team:source?.team ?? -1,until:b.clock+3.5});
@@ -85,9 +97,10 @@ export class Raiders {
     const reach=giant?8.5:8.1;
     const end=add(start,scale(direction,reach)), wall=b.traceShot(start,end,true);
     if (wall?.train) wall.train.damage(giant?29:9);
+    if (wall?.vehicle) b.vehicles?.damageCar(wall.vehicle,giant?48:24,a,wall.position);
     const length=reach*(wall?.t ?? 1);
     for (const target of b.actors) {
-      if (target.down>0 || target.ride || target.lift || !sameLevel(target.x,a.x)) continue;
+      if (target.down>0 || target.ride || target.lift || target.car || !sameLevel(target.x,a.x)) continue;
       const dx=target.x-a.x,dz=target.z-a.z,d=Math.hypot(dx,dz);
       const along=dx*direction[0]+dz*direction[2], side=Math.abs(dx*direction[2]-dz*direction[0]);
       if (giant?d>5.25 && (along<0 || along>length || side>2.25):along<0 || along>length || side>.93) continue;
@@ -98,6 +111,8 @@ export class Raiders {
       }
     }
     const point=add(start,scale(direction,Math.min(length,4.2)));
+    b.vehicles?.damageArea(point[0],a.y,point[2],giant?5.25:2.2,giant?62:28,a);
+    b.stage?.damageArea(b,a,point[0],a.y,point[2],giant?5.25:2.2,giant?62:28);
     b.burst(point,-1,giant?17:8,giant?4.05:2.84);
   }
 

@@ -20,7 +20,7 @@ const sectors=[
    [14,7],[21,20],[24,-11],[30,5],[37,-21],[41,-3],[37,22],
    [-57,-33],[-53,5],[-53,25],[-38,-36],[-19,-36],[0,-37],[19,-36],[38,-36],[56,-33],[54,7],[54,25],[-24,33],[24,33]]
 ];
-const valid=a=>a && (a.down??0)<=0 && !a.ride && !a.lift && (!(a.isBoss||a.isRaider||a.isSniper||a.isRogueDrone||a.isHeli||a.isGoat) || a.active);
+const valid=a=>a && (a.down??0)<=0 && !a.ride && !a.lift && !a.car && (!(a.isBoss||a.isRaider||a.isSniper||a.isRogueDrone||a.isHeli||a.isGoat) || a.active);
 const height=a=>a.isBoss?2.64:a.giant?1.49:a.swimming?.37:1.07;
 const tempo=5.10;
 
@@ -48,6 +48,7 @@ export class Tactics {
     this.contacts=[new Map(),new Map()];
     this._intelClock=[-1,-1];
     this._intelCache=[[null,null],[null,null]];
+    this._intelKeys=[[],[]];
     this._tripNodes=[null,null,...portals];
     this._tripCosts=new Float64Array(TRIP_N);
     this._tripElapsed=new Float64Array(TRIP_N);
@@ -93,17 +94,24 @@ export class Tactics {
     if (!table || level>1) return [];
     const now=this.battle.clock;
     const stamp=now+((this.battle.raiders?.members?.length??0)*1e5)+((this.battle.boss?.active?1:0)*1e8)+(table.size*1e9);
-    if (this._intelClock[team]===stamp && this._intelCache[team][level]) return this._intelCache[team][level];
-    const r0=[], r1=[];
+    if (this._intelClock[team]===stamp && this._intelCache[team][level]) {
+      const keys=this._intelKeys[team];
+      let fresh=true;
+      for (let i=0;i<keys.length;i++) if (!valid(keys[i])) {fresh=false;break;}
+      if (fresh) return this._intelCache[team][level];
+    }
+    const r0=[], r1=[], keys=[];
     for (const [key,entry] of table) {
       if (entry.until<now || !valid(key)) table.delete(key);
       else {
+        keys.push(key);
         const z=zoneOf(entry.x);
         if (z===0) r0.push({x:entry.x,y:entry.y,z:entry.z,until:entry.until,fresh:(entry.until-now)/7.5});
         else if (z===1) r1.push({x:entry.x,y:entry.y,z:entry.z,until:entry.until,fresh:(entry.until-now)/7.5});
       }
     }
     this._intelClock[team]=now+((this.battle.raiders?.members?.length??0)*1e5)+((this.battle.boss?.active?1:0)*1e8)+(table.size*1e9);
+    this._intelKeys[team]=keys;
     this._intelCache[team][0]=r0;
     this._intelCache[team][1]=r1;
     return level===0?r0:r1;
@@ -498,6 +506,10 @@ export class Tactics {
       if (this.follow(actor,s,dt)) return;
       if (enemy && this.combat.engage(actor,enemy,s,dt,sight)) return;
       const rail=b.cabinTrain(actor.x);
+      if (!rail) {
+        b.motion.drive(actor,0,0,dt,{});
+        return;
+      }
       if (this.leaveAtStop(actor,rail,dt)) return;
       actor.intent='車内を確保';
       const target={x:rail.line.cabinX+(actor.index%2===0?-1:1)*5.6,z:.08};
@@ -567,7 +579,7 @@ export class Tactics {
     if (level>=2) {
       const rail=b.cabinTrain(actor.x);
       if (this.follow(actor,s,dt)) return true;
-      return this.leaveAtStop(actor,rail,dt);
+      return rail?this.leaveAtStop(actor,rail,dt):false;
     }
     if (this.follow(actor,s,dt)) return true;
     const stair=stairLane(actor.x,actor.z);

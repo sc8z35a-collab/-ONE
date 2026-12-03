@@ -100,7 +100,7 @@ export class CheaterEngine {
     }
     // Predictive pre-dodge: notice an enemy looking squarely at Cheater inside 16m ready to shoot!
     for (const foe of b.actors) {
-      if (foe.team===team || foe.down>0 || zoneOf(foe.x)!==level || foe.swimming) continue;
+      if (foe.team===team || foe.down>0 || foe.car || foe.ride || foe.lift || zoneOf(foe.x)!==level || foe.swimming) continue;
       const dx=myX-foe.x, dz=myZ-foe.z, d=Math.hypot(dx,dz);
       if (d>16 || d<1.2 || Math.abs(myY-foe.y)>2.6) continue;
       const aimCos=(dx*Math.sin(foe.yaw)+dz*(-Math.cos(foe.yaw)))/d;
@@ -173,7 +173,7 @@ export class CheaterEngine {
    */
   selectTarget(actor) {
     const b=this.battle, level=zoneOf(actor.x);
-    const candidates=[...b.actors,...b.raiders.live()].filter(a=>a.team!==actor.team && a.down<=0 && !a.ride && !a.lift && sameLevel(a.x,actor.x));
+    const candidates=[...b.actors,...b.raiders.live()].filter(a=>a.team!==actor.team && a.down<=0 && !a.ride && !a.lift && !a.car && sameLevel(a.x,actor.x));
     let best=null, bestScore=-Infinity;
     for (let i=0;i<candidates.length;i++) {
       const f=candidates[i], d=Math.hypot(f.x-actor.x,f.z-actor.z);
@@ -346,6 +346,20 @@ export class CheaterEngine {
       return;
     }
 
+    // 5.5 Train Cabin Exit & Patrol when inside a train cabin
+    if (level>=2) {
+      const rail=b.cabinTrain(actor.x);
+      if (rail && b.tactics.leaveAtStop(actor,rail,dt)) return;
+      actor.intent='CX10: 車内制圧＆降車待機';
+      if (rail) {
+        const target={x:rail.line.cabinX+(actor.index%2===0?-1:1)*5.2,z:.08};
+        if (gap(actor,target)>.7) b.navigate(actor,target,dt,4.8);
+        else b.motion.drive(actor,0,0,dt,{swim:onOwnInk && actor.tank<actor.tankMax*.5});
+      } else b.motion.drive(actor,0,0,dt,{});
+      b.tactics.paintAhead(actor,null);
+      return;
+    }
+
     // 6. Hyper-Efficient Macro Positioning: Grab unclaimed Giga Chip, hunt high-value ink zones, & ambush!
     if (level<2 && b.chip && !b.chip.owner && zoneOf(b.chip.x)===level && Math.hypot(b.chip.x-actor.x,b.chip.z-actor.z)<24) {
       actor.intent='CX10: ギガチップ最速回収';
@@ -374,11 +388,13 @@ export class CheaterEngine {
       const look=hnv?hnv.patrolPose(actor).look:undefined;
       actor.intent='CX10: 高速遊撃＆盤面制圧';
       if (b.navigate(actor,st.roamGoal,dt,6.1,onOwnInk,{look,ready:.85})) {
-        b.tactics.paintAhead(actor,sight);
+        b.tactics.paintAhead(actor,st.roamGoal);
         return;
       }
     }
-    b.tactics.advance(actor,s,dt,sight);
+    const patrolPose=hnv?hnv.patrolPose(actor):{};
+    b.motion.drive(actor,0,0,dt,{swim:onOwnInk && actor.tank<actor.tankMax*.75,...patrolPose});
+    b.tactics.paintAhead(actor,st.roamGoal);
   }
 }
 

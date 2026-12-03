@@ -124,7 +124,13 @@ export class InkshiftRoom extends DurableObject {
       console.error('INKSHIFT message handling interrupted',error?.message ?? error);
       return;
     }
-    if (room.violations>38) {safeClose(socket,1008,'Invalid input stream');return;}
+    if (room.violations>38) {
+      this.cancelTick();
+      room.suspend?.();
+      this.ctx.waitUntil(this.save(room,true));
+      safeClose(socket,1008,'Invalid input stream');
+      return;
+    }
     this.send(socket,room,update);
     if (room.running) this.schedule(socket,room);
     else this.cancelTick();

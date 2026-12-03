@@ -41,11 +41,11 @@ function storage() {
 }
 
 export function loadCareer() {
-  const empty={matches:0,exp:{}};
+  const empty={matches:0,exp:Object.create(null)};
   try {
     const saved=JSON.parse(storage()?.getItem(KEY) || 'null');
     if (!saved || typeof saved!=='object' || typeof saved.exp!=='object' || !saved.exp) return empty;
-    const exp={};
+    const exp=Object.create(null);
     for (const [name,value] of Object.entries(saved.exp)) if (Number.isFinite(value) && value>=0) exp[name]=Math.floor(value);
     return {matches:Number.isFinite(saved.matches)?Math.max(0,Math.floor(saved.matches)):0,exp};
   } catch { return empty; }
@@ -55,9 +55,13 @@ export function loadCareer() {
 export function bankResults(rows) {
   const career=loadCareer();
   career.matches++;
-  for (const row of rows) career.exp[row.name]=(career.exp[row.name]??0)+row.exp;
+  for (const row of rows) {
+    if (!row || typeof row.name!=='string' || !Number.isFinite(row.exp)) continue;
+    const prev=Object.hasOwn(career.exp,row.name)?career.exp[row.name]:0;
+    career.exp[row.name]=prev+row.exp;
+  }
   try { storage()?.setItem(KEY,JSON.stringify(career)); } catch { /* The totals stay for this visit only. */ }
   return career;
 }
 
-export const playerExp=(career=loadCareer())=>career.exp.YOU ?? 0;
+export const playerExp=(career=loadCareer())=>(career?.exp && Object.hasOwn(career.exp,'YOU'))?career.exp.YOU:0;

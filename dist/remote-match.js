@@ -422,7 +422,7 @@ export class RemoteMatch {
     });
     // Droplets are announced once and then fall on the device.
     const drops=(f.drops??[]).map(([x,y,z,size,part,team,vx=0,vy=0,vz=0,life=part*.5])=>
-      ({p:[x,y,z],v:[vx,vy,vz],size,life,max:part>0?life/part:life,team}));
+      ({p:[x,y,z],v:[vx,vy,vz],size,life,max:Math.max(1e-3,part>0?life/part:life),team}));
     b.drops=f.full || snap || !b.drops?drops:[...b.drops,...drops].slice(-96);
     b.inkImpacts=(f.inkImpacts??[]).map(([x,y,z,team,at,normal,kind])=>({p:[x,y,z],team,at,normal,kind:kind??0}));
     const previousSubs=new Map((snap?[]:b.subweapons.items).map(item=>[item.serial,item]));

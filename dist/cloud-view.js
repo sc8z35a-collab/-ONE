@@ -45,7 +45,8 @@ export function crewView(battle,actor,{yaw=actor.yaw,pitch=actor.pitch,height=ac
 }
 
 export function aerialView(aspect) {
-  const distance=Math.min(245,Math.max(94,116/aspect+10));
+  const safeAspect=Number.isFinite(aspect) && aspect>0?aspect:16/9;
+  const distance=Math.min(245,Math.max(94,116/safeAspect+10));
   return {eye:[0,distance*.9682,distance*.25],target:[0,1,0],overview:true};
 }
 

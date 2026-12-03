@@ -53,7 +53,7 @@ export class NpcMotion {
     for (let i=0;i<4;i++) this.groups[i].length=0;
     const b=this.battle;
     const actors=b.actors;
-    for (let i=0;i<actors.length;i++) {const a=actors[i];if (a.down<=0 && !a.ride && !a.lift) this.groups[zoneOf(a.x)].push(a);}
+    for (let i=0;i<actors.length;i++) {const a=actors[i];if (a.down<=0 && !a.ride && !a.lift && !a.car) this.groups[zoneOf(a.x)].push(a);}
     const raiders=b.raiders.members;
     for (let i=0;i<raiders.length;i++) {const a=raiders[i];if (a.active && !a.ride && !a.lift) this.groups[zoneOf(a.x)].push(a);}
     if (b.boss.active) this.groups[zoneOf(b.boss.x)].push(b.boss);
@@ -79,7 +79,7 @@ export class NpcMotion {
     const g0=this.groups[level];
     for (let i=0;i<g0.length;i++) {
       const other=g0[i];
-      if (other===a || other.ride || other.lift || (other.down??0)>0 || ((other.isRaider || other.isBoss) && !other.active)) continue;
+      if (other===a || other.ride || other.lift || other.car || (other.down??0)>0 || ((other.isRaider || other.isBoss) && !other.active)) continue;
       const ox=other.x;
       if (ox-x>=reach || x-ox>=reach || other.z-z>=reach || z-other.z>=reach || zoneOf(ox)!==level) continue;
       if (y+h<=other.y+.09 || other.y+height(other)<=y+.09) continue;
@@ -94,7 +94,7 @@ export class NpcMotion {
       const g1=this.groups[1-level];
       for (let i=0;i<g1.length;i++) {
         const other=g1[i];
-        if (other===a || other.ride || other.lift || (other.down??0)>0 || ((other.isRaider || other.isBoss) && !other.active)) continue;
+        if (other===a || other.ride || other.lift || other.car || (other.down??0)>0 || ((other.isRaider || other.isBoss) && !other.active)) continue;
         if (other.z-z>=reach || z-other.z>=reach || zoneOf(other.x)===level) continue;
         const ox=other.x-nShift;
         if (ox-x>=reach || x-ox>=reach) continue;
@@ -114,7 +114,7 @@ export class NpcMotion {
     const b=this.battle, ax=a.x, ay=a.y, az=a.z, ra=radius(a), level=zoneOf(ax);
     let pushX=0, pushZ=0, slow=1;
     const check=(other,ox)=>{
-      if (Math.abs(ay-other.y)>1.05 || other.ride || other.lift) return;
+      if (Math.abs(ay-other.y)>1.05 || other.ride || other.lift || other.car) return;
       const rx=ox-ax, rz=other.z-az, d2=rx*rx+rz*rz;
       if (d2<.0004 || d2>16.81) return;
       const dist=Math.sqrt(d2);
@@ -169,7 +169,7 @@ export class NpcMotion {
     probe.x=a.x; probe.y=a.y; probe.z=a.z; probe.radius=r; probe.height=h;
     const invN=1/n, sx=dx*invN, sz=dz*invN;
     const world=b.world, stage=b.stage, vehicles=b.vehicles, car=a.car;
-    const transit=b.transit, metro=b.metro;
+    const transit=b.transit, metro=b.metro, hazards=b.hazards;
     let px=a.x, py=a.y, pz=a.z;
     for (let i=1;i<=n;i++) {
       px+=sx; pz+=sz;
@@ -180,6 +180,7 @@ export class NpcMotion {
       if (world.blocked(px,py+.028,pz,r,h) ||
           stage.blocked(px,py+.028,pz,r,h) ||
           vehicles?.blocked(px,py+.028,pz,r,h,car) ||
+          hazards?.blocksTrainBoss?.(px,py+.028,pz,r,h) ||
           !stage.canEnter(a,px,py,pz)) return false;
       probe.x=px; probe.y=py; probe.z=pz;
       if (transit.blocksActor(probe) || metro.blocksActor(probe)) return false;
@@ -192,8 +193,11 @@ export class NpcMotion {
     const b=this.battle, r=radius(a), h=height(a), sx=(a.x+x)*.5, sz=(a.z+z)*.5;
     const land=b.world.support(x,a.y+.98,z);
     if (land.y>a.y+.77 || land.y<a.y-.46 || this.segment(a,x,z,r,h)) return false;
+    _segProbe.x=sx; _segProbe.y=a.y+.81; _segProbe.z=sz; _segProbe.radius=r; _segProbe.height=h;
     if (b.world.blocked(sx,a.y+.81,sz,r,h) || b.world.blocked(a.x,a.y+.73,a.z,r,h) ||
-      b.stage.blocked(sx,a.y+.81,sz,r,h)) return false;
+      b.stage.blocked(sx,a.y+.81,sz,r,h) || b.vehicles?.blocked(sx,a.y+.81,sz,r,h,a.car) ||
+      b.hazards?.blocksTrainBoss?.(sx,a.y+.81,sz,r,h) ||
+      b.transit.blocksActor(_segProbe) || b.metro.blocksActor(_segProbe)) return false;
     _hopProbe.x=sx; _hopProbe.y=land.y; _hopProbe.z=sz; _hopProbe.car=a.car??null; _hopProbe.apartmentVisits=a.apartmentVisits??0;
     return this.segment(_hopProbe,x,z,r,h);
   }
@@ -248,7 +252,7 @@ export class NpcMotion {
   }
 
   feet(a,dt,speed) {
-    if (a.airborne || a.swimming || a.climbing || a.giant || a.ride || a.lift) {
+    if (a.airborne || a.swimming || a.climbing || a.giant || a.ride || a.lift || a.car) {
       a.feet=a.gait=null;
       return;
     }

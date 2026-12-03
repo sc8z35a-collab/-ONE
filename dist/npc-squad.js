@@ -16,7 +16,7 @@ export class NpcSquads {
     const old=this.orders;
     this.orders=new Map();
     for (let team=0;team<2;team++) {
-      const pool=b.actors.filter(a=>a.team===team && !a.isPlayer && a.down<=0 && !a.ride && !a.lift && a.hp>60);
+      const pool=b.actors.filter(a=>a.team===team && !a.isPlayer && a.down<=0 && !a.ride && !a.lift && !a.car && a.hp>60);
       for (let level=0;level<2;level++) {
         const usable=pool.filter(a=>zoneOf(a.x)===level && !stairLane(a.x,a.z) && !t.state(a).plan?.steps.some(step=>step.kind==='train'));
         if (usable.length<2) continue;
@@ -33,7 +33,9 @@ export class NpcSquads {
         let chosen=null,best=-Infinity,goal=null;
         for (const a of close) {
           if (a===anchor || a.tank<a.weapon.cost*3 || a.inkPenalty>=3 || a.giant) continue;
-          const d=gap(contact,anchor), ux=(anchor.x-contact.x)/d,uz=(anchor.z-contact.z)/d;
+          const d=gap(contact,anchor);
+          if (!(d>.01)) continue;
+          const ux=(anchor.x-contact.x)/d,uz=(anchor.z-contact.z)/d;
           for (const sign of [-1,1]) {
             const p={x:contact.x+ux*3-uz*sign*10.5,z:contact.z+uz*3+ux*sign*10.5};
             const prior=old.get(a);

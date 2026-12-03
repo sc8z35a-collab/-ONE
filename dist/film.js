@@ -123,7 +123,7 @@ export class Film {
         }
       }
       const rows=matchResults(battle,paint), star=mostActive(rows);
-      return {star:star.name,rows};
+      return {star:star?.name ?? battle.actors[0]?.name ?? '',rows};
     } finally {
       this.world?.resetDynamicState?.();
     }
@@ -234,7 +234,8 @@ export class Film {
     const {star:starName}=await this.analyze();
     this.check();
 
-    const saved={quality:renderer.quality,fixedSize:renderer.fixedSize,adaptive:renderer.adaptive,scale:renderer.scale};
+    const saved={quality:renderer.quality,fixedSize:renderer.fixedSize,adaptive:renderer.adaptive,scale:renderer.scale,
+      maxSamples:renderer.maxSamples??4,bossRage:renderer.bossRage??0,wetLevel:renderer.wetLevel??0,rainLevel:renderer.rainLevel??0};
     const writer=new Mp4Writer(), mixer=new FilmMixer();
     let videoEncoder, audioEncoder, failure=null, lock=null;
     const fail=error=>{failure??=error; this._wakeDequeue?.();};
@@ -332,6 +333,8 @@ export class Film {
         renderer.draw(pose,paint,battle.clock);
         ctx.drawImage(canvas,0,0,width,height);
         this.overlay(ctx,battle,paint,star,finale);
+        if (failure) throw failure;
+        this.check();
         const picture=new VideoFrame(stage,{timestamp:Math.round(frame*1e6/fps),duration:Math.round(1e6/fps)});
         try {
           videoEncoder.encode(picture,{keyFrame:frame%(fps*2)===0});
@@ -341,6 +344,7 @@ export class Film {
         if (audioEncoder) {
           const due=Math.round((frame+1)*SAMPLE_RATE/fps);
           while (audioAt<due) {
+            if (failure) throw failure;
             const count=Math.min(4096,due-audioAt), [left,rightChannel]=mixer.render(count);
             const data=new Float32Array(count*2);
             data.set(left,0);
@@ -406,8 +410,14 @@ export class Film {
       renderer.fixedSize=saved.fixedSize;
       renderer.adaptive=saved.adaptive;
       renderer.scale=saved.scale;
-      renderer.setSamples?.(4);
+      renderer.setSamples?.(saved.maxSamples);
       renderer.setQuality(saved.quality);
+      if (renderer.setMood) {
+        renderer.bossRage=saved.bossRage;
+        renderer.wetLevel=saved.wetLevel;
+        renderer.rainLevel=saved.rainLevel;
+        renderer.setMood({bossActive:saved.bossRage>.5,raining:saved.rainLevel>.5,dt:0});
+      }
       lock?.release?.().catch(()=>{});
     }
   }

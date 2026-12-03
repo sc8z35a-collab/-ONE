@@ -370,7 +370,7 @@ vec3 skyFull(vec3 d,bool clouds,bool disk){
   if (disk) {
     float s=dot(d,uSun);
     vec3 dTint=mix(vec3(1.,.93,.80),vec3(.88,.08,.07),uBossRage);
-    col+=dTint*smoothstep(.99988,.99995,s)*mix(70.,22.,uBossRage);
+    col+=dTint*smoothstep(.99988,.99995,s)*mix(70.,22.,uBossRage)*(1.-uRainLevel*.92);
   }
   return col;
 }
@@ -446,7 +446,7 @@ void main(){
     col=mix(col,ground,smoothstep(0.,.08,-d.y));
   }
   float s=max(dot(d,uSun),0.);
-  col+=mix(vec3(1.,.9,.75),vec3(.85,.10,.08),uBossRage)*pow(s,900.)*14.;
+  col+=mix(vec3(1.,.9,.75),vec3(.85,.10,.08),uBossRage)*pow(s,900.)*14.*(1.-uRainLevel*.92);
   frag=vec4(envEncode(col),1.);
 }`;
 
@@ -722,7 +722,7 @@ vec4 filmCell(ivec2 pixel,ivec2 size,int layer,float height,float tolerance){
 }
 void main(){
   vec3 ng=normalize(vNormal), V=uEye-vPos;
-  float dist=length(V); V/=dist;
+  float dist=length(V); V/=max(dist,1e-5);
   int kind=int(vTint.a+.5);
   vec3 tint=toLinear(vTint.rgb), an=abs(ng);
   vec2 uvW=an.y>.6?vPos.xz:(an.x>an.z?vPos.zy:vPos.xy);
@@ -864,7 +864,7 @@ void main(){
         ivec2 pixel=ivec2(floor(grid));
         vec2 part=fract(grid);
         part=part*part*(3.-2.*part);
-        int layer=int(vSlots.w);
+        int layer=int(vSlots.w+.5);
         float clearance=kind==15 || layer==4?.207:${f(FILM_HEIGHT_TOLERANCE)};
         vec4 a=filmCell(pixel,size,layer,vPos.y,clearance);
         vec4 b=filmCell(pixel+ivec2(1,0),size,layer,vPos.y,clearance);
@@ -917,7 +917,7 @@ void main(){
       float wrap=trans>0.?sat((nl+.4)/1.4):nl;
       direct=diffC*(1./PI)*sun*wrap;
       if (nl>.001) {
-        vec3 h=normalize(uSun+V);
+        vec3 hRaw=uSun+V; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
         float nh=max(dot(n,h),0.), vh=max(dot(V,h),0.), a=max(rough*rough,.0016);
         vec3 F=f0+(1.-f0)*pow5(1.-vh);
         direct+=sun*(ggxD(nh,a)*visSmith(nv,nl,a)*F*nl);
@@ -1007,7 +1007,7 @@ vec4 filmCell(ivec2 pixel,ivec2 size,int layer,float height,float tolerance){
 }
 void main(){
   vec3 ng=normalize(vNormal), V=uEye-vPos;
-  float dist=length(V); V/=dist;
+  float dist=length(V); V/=max(dist,1e-5);
   int kind=int(vTint.a+.5);
   vec3 tint=toLinear(vTint.rgb), an=abs(ng);
   vec2 uvW=an.y>.6?vPos.xz:(an.x>an.z?vPos.zy:vPos.xy);
@@ -1116,7 +1116,7 @@ void main(){
         ivec2 pixel=ivec2(floor(grid));
         vec2 part=fract(grid);
         part=part*part*(3.-2.*part);
-        int layer=int(lyr);
+        int layer=int(lyr+.5);
         float clearance=kind==15 || layer==4?.207:${f(FILM_HEIGHT_TOLERANCE)};
         vec4 a=filmCell(pixel,size,layer,vPos.y,clearance);
         vec4 b=filmCell(pixel+ivec2(1,0),size,layer,vPos.y,clearance);
@@ -1194,14 +1194,14 @@ void main(){
     float d2=dot(L,L);
     float window=sat(1.-d2/(I*I*6.));
     if (window<=.001) continue;
-    float invD=inversesqrt(d2);
+    float invD=inversesqrt(max(d2,1e-6));
     vec3 l=L*invD;
     float ndl=max(dot(n,l),0.);
     float atten=I/(d2+.35)*window*window;
     dl+=diffC*(1./PI)*ndl*atten;
     if (matte) {
       if (ndl>.001 && atten>.04) {
-        vec3 h=normalize(l+V);
+        vec3 hRaw=l+V; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
         float vh=max(dot(V,h),0.), a2=sat(a+.06*invD);
         vec3 F=f0+(1.-f0)*pow5(1.-vh);
         sl+=ggxD(max(dot(n,h),0.),a2)*(a*a)/(a2*a2)*visSmith(nv,ndl,a2)*F*ndl*atten;
@@ -1211,12 +1211,12 @@ void main(){
       float rl=dot(R,Ld);
       float t=sat((dot(R,L0)*rl-dot(L0,Ld))/max(dot(Ld,Ld)-rl*rl,1e-4));
       vec3 Ls=L0+t*Ld;
-      float ds2=dot(Ls,Ls), invDs=inversesqrt(ds2);
+      float ds2=dot(Ls,Ls), invDs=inversesqrt(max(ds2,1e-6));
       vec3 ls=Ls*invDs;
       float nl=max(dot(n,ls),0.);
       if (nl>.001) {
         float a2=sat(a+.06*invDs);
-        vec3 h=normalize(ls+V);
+        vec3 hRaw=ls+V; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
         vec3 F=f0+(1.-f0)*pow5(1.-max(dot(V,h),0.));
         sl+=ggxD(max(dot(n,h),0.),a2)*(a*a)/(a2*a2)*visSmith(nv,nl,a2)*F*(nl*I/(ds2+.35)*window);
       }
@@ -1883,7 +1883,7 @@ vec3 fogEnv(vec3 d){return max(uFog0+uFog1*d.y+uFog2*d.x+uFog3*d.z,vec3(0.));}
 float ggxD(float nh,float a){float a2=a*a;float d=nh*nh*(a2-1.)+1.;return a2/max(PI*d*d,1e-6);}
 float visSmith(float nv,float nl,float a){float k=a*.5;return .25/max((nv*(1.-k)+k)*(nl*(1.-k)+k),1e-4);}
 vec3 specGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough,float nv,float nl){
-  vec3 h=normalize(l+v);
+  vec3 hRaw=l+v; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
   float nh=max(dot(n,h),0.), a=max(rough*rough,.0016);
   vec3 F=f0+(1.-f0)*pow5(1.-max(dot(v,h),0.));
   return ggxD(nh,a)*visSmith(nv,nl,a)*F*nl;
@@ -2187,7 +2187,7 @@ void main(){
       if (real) {
         vec4 stex=surfaceTap(slot,uvW,sdx,sdy);
         float h1=0., h2=0., aged=smoothstep(.38,.62,sfNoise(xz*.026+1.7));
-        vec3 fresh=realSurface(stex,S_ASPHALT,tint*.70,1.,.008,h1), old=fresh;
+        vec3 fresh=realSurface(stex,slot,tint*.70,1.,.008,h1), old=fresh;
         if (aged>.01 && surfaceReady(S_ASPHALT_WORN)) old=realSurface(surfaceTap(S_ASPHALT_WORN,uvW+vec2(9.,23.),sdx,sdy),S_ASPHALT_WORN,tint*.70,1.,.008,h2);
         else h2=h1;
         asphalt=mix(fresh,old,aged);
@@ -2218,7 +2218,7 @@ void main(){
       }
     } else if (kind==10) {
       vec4 g2=texelFetch(uG2,ipx,0);
-      vec2 fp=g2.xy, fsz=g2.zw;
+      vec2 fp=g2.xy, fsz=max(g2.zw,vec2(1e-4));
       if (an.y>.55) {
         albedo=tint*.66; rough=.9;
 #ifndef NO_SURFACES
@@ -2254,7 +2254,7 @@ void main(){
       }
     } else if (kind==8 || kind==6) {
       vec4 g2=texelFetch(uG2,ipx,0);
-      vec2 fp=g2.xy, faceSize=g2.zw;
+      vec2 fp=g2.xy, faceSize=max(g2.zw,vec2(1e-4));
       bool windowPane=kind==8 && vertical && min(faceSize.x,faceSize.y)>.55 && max(faceSize.x,faceSize.y)>.9 && lowMeta==1;
       if (kind==6 && !vertical) {
         float rip=sin(xz.x*4.3+xz.y*1.9+uClock*.9)*sin(xz.y*4.7-xz.x*.9-uClock*.82);
@@ -2320,7 +2320,7 @@ void main(){
         {vec4 d1=det(uvW*.4); albedo=tint*.72*(.85+d1.r*.25)*mix(1.,.8,smoothstep(.6,.8,det(uvW*.17+.31).r)); rough=.9;}
       } else {
         vec4 g2=texelFetch(uG2,ipx,0);
-        vec2 fp=g2.xy, fsz=g2.zw;
+        vec2 fp=g2.xy, fsz=max(g2.zw,vec2(1e-4));
         vec3 tx=an.y<.99?normalize(cross(vec3(0.,1.,0.),ng)):vec3(1.,0.,0.);
         vec2 fdx=vec2(dot(sdpx,tx),sdpx.y), fdy=vec2(dot(sdpy,tx),sdpy.y);
         float facade=fract(dot(g0.rgb,vec3(17.3,7.9,11.1)));
@@ -2609,7 +2609,7 @@ void main(){
   } else {
     vec3 spec=(rough>.72 && metal<.01)?irr:envSpec(R,rough);
     if (R.y<0.) spec*=mix(1.,.55,sat(-R.y*4.));
-    bool hasPlanar=isFull && uReflectOn && ng.y>.49 && abs(vPos.y)<.08;
+    bool hasPlanar=uReflectOn && ng.y>.49 && abs(vPos.y)<.08;
     bool usedPlanar=false;
     vec3 planar=vec3(0.);
     if (hasPlanar && rough<.45) {
@@ -2709,7 +2709,7 @@ vec3 fogEnv(vec3 d){return max(uFog0+uFog1*d.y+uFog2*d.x+uFog3*d.z,vec3(0.));}
 float ggxD(float nh,float a){float a2=a*a;float d=nh*nh*(a2-1.)+1.;return a2/max(PI*d*d,1e-6);}
 float visSmith(float nv,float nl,float a){float k=a*.5;return .25/max((nv*(1.-k)+k)*(nl*(1.-k)+k),1e-4);}
 vec3 specGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough,float nv,float nl){
-  vec3 h=normalize(l+v);
+  vec3 hRaw=l+v; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
   float nh=max(dot(n,h),0.), a=max(rough*rough,.0016);
   vec3 F=f0+(1.-f0)*pow5(1.-max(dot(v,h),0.));
   return ggxD(nh,a)*visSmith(nv,nl,a)*F*nl;
@@ -3063,7 +3063,7 @@ vec3 fogEnv(vec3 d){return max(uFog0+uFog1*d.y+uFog2*d.x+uFog3*d.z,vec3(0.));}
 float ggxD(float nh,float a){float a2=a*a;float d=nh*nh*(a2-1.)+1.;return a2/max(PI*d*d,1e-6);}
 float visSmith(float nv,float nl,float a){float k=a*.5;return .25/max((nv*(1.-k)+k)*(nl*(1.-k)+k),1e-4);}
 vec3 specGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough,float nv,float nl){
-  vec3 h=normalize(l+v);
+  vec3 hRaw=l+v; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
   float nh=max(dot(n,h),0.), a=max(rough*rough,.0016);
   vec3 F=f0+(1.-f0)*pow5(1.-max(dot(v,h),0.));
   return ggxD(nh,a)*visSmith(nv,nl,a)*F*nl;
@@ -3201,7 +3201,7 @@ void main(){
     if (real) {
       vec4 stex=surfaceTap(slot,uvW,sdx,sdy);
       float h1=0., h2=0., aged=smoothstep(.38,.62,sfNoise(xz*.026+1.7));
-      vec3 fresh=realSurface(stex,S_ASPHALT,tint*.70,1.,.008,h1), old=fresh;
+      vec3 fresh=realSurface(stex,slot,tint*.70,1.,.008,h1), old=fresh;
       if (aged>.01 && surfaceReady(S_ASPHALT_WORN)) old=realSurface(surfaceTap(S_ASPHALT_WORN,uvW+vec2(9.,23.),sdx,sdy),S_ASPHALT_WORN,tint*.70,1.,.008,h2);
       else h2=h1;
       asphalt=mix(fresh,old,aged);
@@ -3227,7 +3227,7 @@ void main(){
     }
   } else if (kind==10) {
     vec4 g2=texelFetch(uG2,ipx,0);
-    vec2 fp=g2.xy, fsz=g2.zw;
+    vec2 fp=g2.xy, fsz=max(g2.zw,vec2(1e-4));
     if (an.y>.55) {
       albedo=tint*.66; rough=.9;
 #ifndef NO_SURFACES
@@ -3263,7 +3263,7 @@ void main(){
     }
   } else if (kind==8 || kind==6) {
     vec4 g2=texelFetch(uG2,ipx,0);
-    vec2 fp=g2.xy, faceSize=g2.zw;
+    vec2 fp=g2.xy, faceSize=max(g2.zw,vec2(1e-4));
     bool windowPane=kind==8 && vertical && min(faceSize.x,faceSize.y)>.55 && max(faceSize.x,faceSize.y)>.9 && lowMeta==1;
     if (kind==6 && !vertical) {
       float rip=sin(xz.x*4.3+xz.y*1.9+uClock*.9)*sin(xz.y*4.7-xz.x*.9-uClock*.82);
@@ -3329,7 +3329,7 @@ void main(){
       {vec4 d1=det(uvW*.4); albedo=tint*.72*(.85+d1.r*.25)*mix(1.,.8,smoothstep(.6,.8,det(uvW*.17+.31).r)); rough=.9;}
     } else {
       vec4 g2=texelFetch(uG2,ipx,0);
-      vec2 fp=g2.xy, fsz=g2.zw;
+      vec2 fp=g2.xy, fsz=max(g2.zw,vec2(1e-4));
       vec3 tx=an.y<.99?normalize(cross(vec3(0.,1.,0.),ng)):vec3(1.,0.,0.);
       vec2 fdx=vec2(dot(sdpx,tx),sdpx.y), fdy=vec2(dot(sdpy,tx),sdpy.y);
       float facade=fract(dot(g0.rgb,vec3(17.3,7.9,11.1)));
@@ -3675,7 +3675,7 @@ vec3 fogEnv(vec3 d){return max(uFog0+uFog1*d.y+uFog2*d.x+uFog3*d.z,vec3(0.));}
 float ggxD(float nh,float a){float a2=a*a;float d=nh*nh*(a2-1.)+1.;return a2/max(PI*d*d,1e-6);}
 float visSmith(float nv,float nl,float a){float k=a*.5;return .25/max((nv*(1.-k)+k)*(nl*(1.-k)+k),1e-4);}
 vec3 specGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough){
-  vec3 h=normalize(l+v);
+  vec3 hRaw=l+v; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
   float nl=max(dot(n,l),0.), nv=max(dot(n,v),1e-4), nh=max(dot(n,h),0.), a=max(rough*rough,.0016);
   vec3 F=f0+(1.-f0)*pow5(1.-max(dot(v,h),0.));
   return ggxD(nh,a)*visSmith(nv,nl,a)*F*nl;
@@ -3861,7 +3861,7 @@ vec3 fogEnv(vec3 d){return max(uFog0+uFog1*d.y+uFog2*d.x+uFog3*d.z,vec3(0.));}
 float ggxD(float nh,float a){float a2=a*a;float d=nh*nh*(a2-1.)+1.;return a2/max(PI*d*d,1e-6);}
 float visSmith(float nv,float nl,float a){float k=a*.5;return .25/max((nv*(1.-k)+k)*(nl*(1.-k)+k),1e-4);}
 vec3 specGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough,float nv,float nl){
-  vec3 h=normalize(l+v);
+  vec3 hRaw=l+v; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
   float nh=max(dot(n,h),0.), a=max(rough*rough,.0016);
   vec3 F=f0+(1.-f0)*pow5(1.-max(dot(v,h),0.));
   return ggxD(nh,a)*visSmith(nv,nl,a)*F*nl;
@@ -3933,7 +3933,7 @@ void main(){
     float hgt=-clumps*.34+leaves*.05;
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float dt=dot(sdpx,r1);
-    n=normalize(abs(dt)*ng-sign(dt)*(dFdx(hgt)*r1+dFdy(hgt)*r2));
+    if (abs(dt)>1e-10) n=normalize(abs(dt)*ng-sign(dt)*(dFdx(hgt)*r1+dFdy(hgt)*r2));
     float tone=det(xz*.05+vPos.y*.03).r;
     vec3 hue=tint*mix(vec3(.70,.84,.52),vec3(1.10,1.08,.68),tone)*(.78+leaves*.44);
     albedo=hue*mix(1.,.5,smoothstep(.35,.85,clumps));
@@ -4262,7 +4262,7 @@ float ggxD(float nh,float a){float a2=a*a;float d=nh*nh*(a2-1.)+1.;return a2/max
 float visSmith(float nv,float nl,float a){float k=a*.5;return .25/max((nv*(1.-k)+k)*(nl*(1.-k)+k),1e-4);}
 vec3 fresnel(vec3 f0,float c){return f0+(1.-f0)*pow5(1.-c);}
 vec3 specGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough){
-  vec3 h=normalize(l+v);
+  vec3 hRaw=l+v; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
   float nl=max(dot(n,l),0.), nv=max(dot(n,v),1e-4), nh=max(dot(n,h),0.), a=max(rough*rough,.0016);
   return ggxD(nh,a)*visSmith(nv,nl,a)*fresnel(f0,max(dot(v,h),0.))*nl;
 }
@@ -4366,7 +4366,7 @@ void main(){
   vec3 ng=normalize(vNormal);
   vec3 V=uEye-vPos;
   float dist=length(V);
-  V/=dist;
+  V/=max(dist,1e-5);
   int kind=int(vTint.a+.5);
 #ifndef OPAQUE_PURE
   if (kind==22 && ng.y<.5) discard;
@@ -4474,7 +4474,7 @@ void main(){
   // Box-local frame: compute only when face coordinates or close-up edge beveling are visible.
   vec3 axZ=vec3(0.,0.,1.), nObj=ng, faceMask=vec3(0.,1.,0.);
   float edge=0.;
-  vec2 faceUV=vec2(0.), faceSize=vSize.xz;
+  vec2 faceUV=vec2(0.), faceSize=max(vSize.xz,vec2(1e-4));
   bool boxy=uShape==1 && kind!=3 && kind!=6 && kind!=7 && kind!=9 && kind!=22 && kind!=26;
   bool needFace=kind==6 || kind==8 || kind==10 || kind==11 || kind==15 || kind==2 || kind==29 || (boxy && px<.08);
   if (needFace) {
@@ -4485,6 +4485,7 @@ void main(){
     faceUV=lp.xz;
     if (faceMask.x>.5) {faceUV=vec2(-sign(nObj.x)*lp.z,lp.y);faceSize=vSize.zy;}
     else if (faceMask.z>.5) {faceUV=vec2(sign(nObj.z)*lp.x,lp.y);faceSize=vSize.xy;}
+    faceSize=max(faceSize,vec2(1e-4));
     if (boxy && px<.08) {
       float minDim=min(min(vSize.x,vSize.y),vSize.z);
       float radius=clamp(minDim*.16,.004,kind==11?.06:.04);
@@ -4528,7 +4529,7 @@ void main(){
     if (real) {
       // Fresh and worn asphalt alternate in broad stretches along the road.
       float h1=0., h2=0., aged=smoothstep(.38,.62,sfNoise(xz*.026+1.7));
-      vec3 fresh=realSurface(stex,S_ASPHALT,tint*.70,1.,.008,h1), old=fresh;
+      vec3 fresh=realSurface(stex,slot,tint*.70,1.,.008,h1), old=fresh;
       if (aged>.01 && surfaceReady(S_ASPHALT_WORN)) old=realSurface(surfaceTap(S_ASPHALT_WORN,uvW+vec2(9.,23.),sdx,sdy),S_ASPHALT_WORN,tint*.70,1.,.008,h2);
       else h2=h1;
       asphalt=mix(fresh,old,aged);
@@ -4974,7 +4975,7 @@ void main(){
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float dt=dot(sdpx,r1);
     vec3 grad=sign(dt)*(dFdx(hgt)*r1+dFdy(hgt)*r2);
-    n=normalize(abs(dt)*ng-grad);
+    if (abs(dt)>1e-10) n=normalize(abs(dt)*ng-grad);
     float tone=det(vPos.xz*.05+vPos.y*.03).r;
     vec3 hue=tint*mix(vec3(.70,.84,.52),vec3(1.10,1.08,.68),tone)*(.78+leaves*.44);
     m.albedo=hue*mix(1.,.5,smoothstep(.35,.85,clumps));
@@ -5122,7 +5123,7 @@ void main(){
         ivec2 pixel=ivec2(floor(grid));
         vec2 part=fract(grid);
         part=part*part*(3.-2.*part);
-        int layer=int(vExtra.y);
+        int layer=int(vExtra.y+.5);
         float clearance=kind==15 || layer==4?.207:${f(FILM_HEIGHT_TOLERANCE)};
         vec4 a=filmCell(pixel,size,layer,vPos.y,clearance);
         vec4 b=filmCell(pixel+ivec2(1,0),size,layer,vPos.y,clearance);
@@ -5273,13 +5274,13 @@ void main(){
       float d2=dot(L,L);
       float window=sat(1.-d2/(I*I*6.));
       if (window<=.001) continue;
-      float invD=inversesqrt(d2);
+      float invD=inversesqrt(max(d2,1e-6));
       vec3 l=L*invD;
       float ndl=max(dot(n,l),0.);
       float atten=I/(d2+.35)*window*window;
       dl+=diffC*(1./PI)*ndl*atten;
       if (ndl>.001 && m.rough>=.72 && m.clear<=.001) {
-        vec3 h=normalize(l+V);
+        vec3 hRaw=l+V; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
         float a2=sat(a+.06*invD);
         sl+=ggxD(max(dot(n,h),0.),a2)*(a*a)/(a2*a2)*visSmith(nv,ndl,a2)*fresnel(f0,max(dot(V,h),0.))*ndl*atten;
       } else if (ndl>.001 || m.rough<.55) {
@@ -5288,13 +5289,13 @@ void main(){
         float t=sat((dot(R,L0)*rl-dot(L0,Ld))/max(dot(Ld,Ld)-rl*rl,1e-4));
         vec3 Ls=L0+t*Ld;
         float ds2=dot(Ls,Ls);
-        float invDs=inversesqrt(ds2);
+        float invDs=inversesqrt(max(ds2,1e-6));
         vec3 ls=Ls*invDs;
         float nl=max(dot(n,ls),0.);
         if (nl>.001) {
           float a2=sat(a+.06*invDs);
           float norm=(a*a)/(a2*a2);
-          vec3 h=normalize(ls+V);
+          vec3 hRaw=ls+V; float h2=dot(hRaw,hRaw); vec3 h=h2>1e-6?hRaw*inversesqrt(h2):n;
           float specBase=nl*I/(ds2+.35)*window;
           sl+=ggxD(max(dot(n,h),0.),a2)*norm*visSmith(nv,nl,a2)*fresnel(f0,max(dot(V,h),0.))*specBase;
           if (m.clear>0.) {
@@ -5404,7 +5405,8 @@ void main(){
   float zb=lin(textureLod(uDepth,uv-vec2(0.,uInvSize.y),0.).r);
   vec3 dx=abs(zr-z)<abs(z-zl)?viewPosZ(uv+vec2(uInvSize.x,0.),zr)-P:P-viewPosZ(uv-vec2(uInvSize.x,0.),zl);
   vec3 dy=abs(zt-z)<abs(z-zb)?viewPosZ(uv+vec2(0.,uInvSize.y),zt)-P:P-viewPosZ(uv-vec2(0.,uInvSize.y),zb);
-  vec3 N=normalize(cross(dx,dy));
+  vec3 nRaw=cross(dx,dy); float n2=dot(nRaw,nRaw);
+  vec3 N=n2>1e-12?nRaw*inversesqrt(n2):vec3(0.,0.,1.);
   float radius=uRadius*mix(1.,2.4,smoothstep(8.,60.,z));
   float sr=min(radius/(z*uProj.y)*.5,.09);
   float invAspect=uProj.y/uProj.x;
@@ -5647,7 +5649,7 @@ void main(){
           float invW=1./hCur.w;
           vec2 spx=hCur.xy*invW;
           if (spx.x<=bMin.x || spx.x>=bMax.x || spx.y<=bMin.y || spx.y>=bMax.y) break;
-          float sceneD=texelFetch(uDepth,ivec2(spx),0).r;
+          float sceneD=texelFetch(uDepth,clamp(ivec2(spx),ivec2(0),iMax),0).r;
           float diff=hCur.z*invW-sceneD;
           if (diff>0. && diff<.028 && sceneD<.9999) {
             vec4 lo=hPrev, hi=hCur;
@@ -5680,7 +5682,7 @@ void main(){
           vec2 spx=hc.xy*invW;
           if (spx.x<0. || spx.x>=fSize.x || spx.y<0. || spx.y>=fSize.y) break;
           float sRay=hc.z*invW;
-          float sDepth=texelFetch(uDepth,ivec2(spx),0).r;
+          float sDepth=texelFetch(uDepth,clamp(ivec2(spx),ivec2(0),iMax),0).r;
           if (sRay>sDepth && (sRay-sDepth)<.0045) {
             cShadow=mix(.34,.78,float(s-1)*.18);
             break;
@@ -5731,12 +5733,12 @@ void main(){
         for (int g=0;g<5;g++) {
           tuv-=delta;
           if (tuv.x>0. && tuv.x<1. && tuv.y>0. && tuv.y<1.) {
-            float td=texelFetch(uDepth,ivec2(tuv*fSize),0).r;
+            float td=texelFetch(uDepth,clamp(ivec2(tuv*fSize),ivec2(0),iMax),0).r;
             shaft+=step(.999,td);
           }
         }
         vec3 shaftTint=mix(vec3(1.,.90,.72),vec3(.88,.10,.09),uBossRage);
-        col+=shaftTint*(shaft*.045)*pow(sunAlign,5.)*(1.-uInterior);
+        col+=shaftTint*(shaft*.045)*pow(sunAlign,5.)*(1.-uInterior)*(1.-uRainLevel*.88);
       }
     }
   }
@@ -5847,7 +5849,7 @@ void main(){
   vec3 ng=normalize(vNormal);
   vec3 V=uEye-vPos;
   float dist=length(V);
-  V/=dist;
+  V/=max(dist,1e-5);
   int kind=int(vTint.a+.5);
 #ifndef OPAQUE_PURE
   if (kind==22 && ng.y<.5) discard;
@@ -5991,7 +5993,7 @@ void main(){
       vec4 inkProbe=texture(uInk,vec3(inkUV,vExtra.y));
       if (inkProbe.r+inkProbe.g>.002) {
         ivec2 size=textureSize(uInk,0).xy;
-        int layer=int(vExtra.y);
+        int layer=int(vExtra.y+.5);
         float clearance=kind==15 || layer==4?.207:${f(FILM_HEIGHT_TOLERANCE)};
         // Four taps keep the ink edge smooth even at 300 lines.
         vec2 grid=inkUV*vec2(size)-.5;
@@ -6091,7 +6093,7 @@ void main(){
         vec4 inkProbe=texture(uInk,vec3(inkUV,lyr));
         if (inkProbe.r+inkProbe.g>.002) {
           ivec2 size=textureSize(uInk,0).xy;
-          int layer=int(lyr);
+          int layer=int(lyr+.5);
           float clearance=kind==15 || layer==4?.207:${f(FILM_HEIGHT_TOLERANCE)};
           vec2 grid=inkUV*vec2(size)-.5;
           ivec2 pixel=ivec2(floor(grid));
