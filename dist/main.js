@@ -694,7 +694,11 @@ function pause() {
 
 function finish() {
   state='result';
-  if (remote) forgetRoom(remote.ticket,battle.mode);
+  if (remote) {
+    forgetRoom(remote.ticket,battle.mode);
+    remote.close();
+    remote=null;
+  }
   const {scores,title,bossAlive}=inkResult(paint,battle);
   drawMap();
   const content=document.createElement('div');
@@ -854,6 +858,8 @@ async function start(mode,request='choose') {
     if (!cloud) {
       remote?.close();
       remote=null;
+      world.resetDynamicState?.();
+      renderer.restoreStaticRegions?.();
       applyQuality();
       setPaint(localPaint);
       mount(mode,new Battle(world,paint,mode,{sound,finish,spawn:actor=>{
@@ -892,6 +898,8 @@ async function start(mode,request='choose') {
     showDialog('server','サーバーに接続中',p,[button('戻る','secondary',cancel)]);
     const ticket=resume ?? await createCloudRoom({mode,teamSize:prefs.teamSize,weapon:prefs.weapon,sub:prefs.sub,unlimitedTime:prefs.unlimitedTime},accessCode,token.controller);
     if (token.canceled) return;
+    world.resetDynamicState?.();
+    renderer.restoreStaticRegions?.();
     const client=token.client=new RemoteMatch(ticket,world,{sound,onTravel:syncTravel,status:(state,note)=>{
       setCompute(state==='connected'?'CLOUDFLARE · 接続中':state==='reconnecting'?'CLOUDFLARE · 再接続中':'CLOUDFLARE · 接続切れ');
       $('network-note').hidden=state==='connected';
@@ -979,6 +987,8 @@ function titlePaint() {
 function showTitle() {
   remote?.close();
   remote=null;
+  world?.resetDynamicState?.();
+  renderer?.restoreStaticRegions?.();
   applyQuality();
   showCareer();
   $('network-note').hidden=true;
@@ -1582,7 +1592,7 @@ function updateWatchControls() {
 
 function drawFocus(now) {
   const marker=$('focus-lock'), reticle=$('reticle'), p=battle?.player;
-  if (!canControl() || p.swimming || p.ride || p.lift || battle.countdown>0) {
+  if (!canControl() || p.swimming || p.ride || p.lift || p.car || p.inCar || battle.countdown>0) {
     focus=null;
     hideLock(marker);
     reticle.classList.remove('enemy');
@@ -1592,8 +1602,13 @@ function drawFocus(now) {
   let hit, contact, direct;
   if (remote) {
     if (snapshot && Math.cos(yaw-snapshot.yaw)>.981 && Math.abs(pitch-snapshot.pitch)<.16) {
-      const target=snapshot.type==='boss'?battle.boss:snapshot.type==='raider'?
-        battle.raiders.members.find(actor=>actor.index===snapshot.index):battle.actors[snapshot.index];
+      const target=snapshot.type==='boss'?battle.boss
+        :snapshot.type==='goat'?battle.hazards?.goat
+        :snapshot.type==='heli'?battle.hazards?.heli
+        :snapshot.type==='sniper'?battle.hazards?.snipers?.find(s=>s.id===snapshot.index)
+        :snapshot.type==='rogueDrone'?battle.hazards?.rogueDrones?.find(d=>d.id===snapshot.index)
+        :snapshot.type==='raider'?battle.raiders.members.find(actor=>actor.index===snapshot.index)
+        :battle.actors[snapshot.index];
       if (target) {
         hit={actor:target,shift:snapshot.shift};
         contact=snapshot.offset;
@@ -1616,8 +1631,10 @@ function drawFocus(now) {
   reticle.classList.toggle('enemy',!!direct);
   const target=focus?.actor;
   if (!target || now>focus.until || target.down>0 || target.shield>0 || target.ride || target.lift ||
-      (target.isBoss || target.isRaider) && !target.active ||
+      (target.isBoss || target.isRaider || target.isGoat || target.isHeli || target.isSniper || target.isRogueDrone) && !target.active ||
       target.isRaider && !battle.raiders.members.includes(target) ||
+      target.isSniper && !battle.hazards?.snipers?.includes(target) ||
+      target.isRogueDrone && !battle.hazards?.rogueDrones?.includes(target) ||
       !sameLevel(target.x-focus.shift,camera.eye[0])) {
     hideLock(marker);
     return;
@@ -1632,8 +1649,10 @@ function drawFocus(now) {
       return;
     }
   }
-  const height=target.isBoss?BOSS_BODY_HEIGHT:target.giant?2.76:target.climbing?1.04:target.swimming?.47:1.97-(target.brace??0)*.36;
-  const top=renderer.project([x,y+height,z]), bottom=renderer.project([x,y+.06,z]);
+  const bottomY=target.isRogueDrone?y-.55:target.isHeli?y-1.2:y+.06;
+  const topY=target.isBoss?y+BOSS_BODY_HEIGHT:target.isGoat?y+4.6:target.isHeli?y+1.8:target.isRogueDrone?y+.55:
+    y+(target.giant?2.76:target.climbing?1.04:target.swimming?.47:1.97-(target.brace??0)*.36);
+  const top=renderer.project([x,topY,z]), bottom=renderer.project([x,bottomY,z]);
   if (!top || !bottom) {
     hideLock(marker);
     return;
@@ -1644,7 +1663,7 @@ function drawFocus(now) {
     return;
   }
   const h=clamp(Math.abs(bottom[1]-top[1])*arena.clientHeight+17,33,arena.clientHeight*.70);
-  const w=h*(target.climbing?.72:target.swimming?1.46:target.giant || target.isBoss?.93:.75);
+  const w=h*(target.climbing?.72:target.swimming?1.46:target.isHeli?1.45:target.isRogueDrone?1.05:target.giant || target.isBoss || target.isGoat?.93:.75);
   // The frame is carried by a critically damped spring at the display's own
   // rate: it glides onto the target and then keeps pace with it.
   const step=clamp(now-focus.lastFrame,0,72)/1000, box=[u,v,w,h];
@@ -1670,7 +1689,7 @@ function drawFocus(now) {
   marker.style.setProperty('--lock-pip',(1+.3*Math.sin(now*.013)).toFixed(3));
   marker.style.setProperty('--lock-alpha',direct?1:.68*clamp((focus.until-now)/180,0,1));
   marker.classList.toggle('tracking',!direct);
-  marker.classList.toggle('boss',!!target.isBoss);
+  marker.classList.toggle('boss',!!(target.isBoss || target.isGoat || target.isHeli));
   marker.classList.toggle('homing',((p.activeSpecial==='om' || p.activeSpecial==='om2') && p.superUntil>battle.clock) || !!p.weapon?.homing);
   lockMotion(marker,now,direct,[x,y,z]);
   marker.hidden=false;
@@ -1802,7 +1821,7 @@ function frame(now) {
         input.yaw=player.yaw=yaw;
         input.pitch=player.pitch=pitch;
       }
-      input.jump=input.press=input.super=input.drone=input.use=input.sub=input.co=false;
+      input.jump=input.press=input.super=input.drone=input.use=input.sub=input.co=input.pshield=false;
     }
   }
   camera=cameraFor(dt);
@@ -2031,6 +2050,8 @@ arena.addEventListener('webglcontextrestored',()=>{
     applyQuality();
     world.rebuildRenderer(renderer,sceneData);
     renderer.configureWorld?.(world,paint);
+    battle?.stage?.destruction?.replayHides?.(renderer);
+    battle?.dynamicStage?.replayHides?.(renderer);
     loadTextures();
     graphicsLost=false;
     prevTime=0;

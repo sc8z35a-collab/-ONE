@@ -91,6 +91,7 @@ export class Film {
 
   cancel() {
     this.canceled=true;
+    this._wakeDequeue?.();
   }
 
   check() {
@@ -98,6 +99,7 @@ export class Film {
   }
 
   match(callbacks={}) {
+    this.world?.resetDynamicState?.();
     const paint=new Paint();
     paint.setWorld(this.world);
     const battle=new Battle(this.world,paint,'watch',callbacks,{teamSize:8,seed:this.seed});
@@ -110,17 +112,21 @@ export class Film {
   async analyze() {
     const {battle,paint}=this.match(), dt=1/this.fps, total=battle.duration+battle.countdown;
     let steps=0, shown=performance.now();
-    while (!battle.finished) {
-      battle.update(dt,NEUTRAL,null);
-      if (++steps%6===0 && performance.now()-shown>40) {
-        this.onProgress?.({phase:'analyze',done:battle.clock,total});
-        await idle();
-        this.check();
-        shown=performance.now();
+    try {
+      while (!battle.finished) {
+        battle.update(dt,NEUTRAL,null);
+        if (++steps%6===0 && performance.now()-shown>40) {
+          this.onProgress?.({phase:'analyze',done:battle.clock,total});
+          await idle();
+          this.check();
+          shown=performance.now();
+        }
       }
+      const rows=matchResults(battle,paint), star=mostActive(rows);
+      return {star:star.name,rows};
+    } finally {
+      this.world?.resetDynamicState?.();
     }
-    const rows=matchResults(battle,paint), star=mostActive(rows);
-    return {star:star.name,rows};
   }
 
   view(battle,star,dt) {
@@ -210,7 +216,7 @@ export class Film {
     }
     if (battle.countdown<=0 && battle.clock<4.2) label('GO!',cx,h*.36,120,'#19d9c0','center',900);
     if (finale) {
-      const {title}=inkResult(paint);
+      const {title}=inkResult(paint,battle);
       plate(cx-420*s,h*.34,840*s,210*s,'rgba(8,20,26,.86)');
       label(title,cx,h*.34+70*s,72,'#ffffff','center',900);
       label('MVP  '+star.name+'  ·  '+star.weapon.name+'  ·  撃破 '+star.kills,cx,h*.34+150*s,30,'#ffd58a','center');
@@ -231,9 +237,10 @@ export class Film {
     const saved={quality:renderer.quality,fixedSize:renderer.fixedSize,adaptive:renderer.adaptive,scale:renderer.scale};
     const writer=new Mp4Writer(), mixer=new FilmMixer();
     let videoEncoder, audioEncoder, failure=null, lock=null;
-    const fail=error=>{failure??=error;};
+    const fail=error=>{failure??=error; this._wakeDequeue?.();};
     try {
       lock=await navigator.wakeLock?.request?.('screen').catch(()=>null);
+      renderer.restoreStaticRegions?.();
       renderer.setQuality('high');
       renderer.fixedSize=[width,height];
       renderer.adaptive=false;
@@ -317,12 +324,20 @@ export class Film {
         renderer.viewPoint=pose.eye;
         renderer.prepareView?.(pose,width/Math.max(1,height));
         battle.draw(renderer,pose.eye[0],pose.eye[2],pose.nearCrew?star:null,pose.eye[1],pose.stair);
+        renderer.setMood?.({
+          bossActive:(!!battle.boss?.active && !battle.timeless) || !!battle.hazards?.goat?.active,
+          raining:!!battle.hazards?.rain?.active,
+          dt,
+        });
         renderer.draw(pose,paint,battle.clock);
         ctx.drawImage(canvas,0,0,width,height);
         this.overlay(ctx,battle,paint,star,finale);
         const picture=new VideoFrame(stage,{timestamp:Math.round(frame*1e6/fps),duration:Math.round(1e6/fps)});
-        videoEncoder.encode(picture,{keyFrame:frame%(fps*2)===0});
-        picture.close();
+        try {
+          videoEncoder.encode(picture,{keyFrame:frame%(fps*2)===0});
+        } finally {
+          picture.close();
+        }
         if (audioEncoder) {
           const due=Math.round((frame+1)*SAMPLE_RATE/fps);
           while (audioAt<due) {
@@ -332,17 +347,31 @@ export class Film {
             data.set(rightChannel,count);
             const samples=new AudioData({format:'f32-planar',sampleRate:SAMPLE_RATE,numberOfFrames:count,numberOfChannels:2,
               timestamp:Math.round(audioAt*1e6/SAMPLE_RATE),data});
-            audioEncoder.encode(samples);
-            samples.close();
+            try {
+              audioEncoder.encode(samples);
+            } finally {
+              samples.close();
+            }
             audioAt+=count;
           }
         }
         frame++;
         if (failure) throw failure;
+        this.check();
         // Keep the encoder's queue short, and the page responsive.
-        while (videoEncoder.encodeQueueSize>3) {
-          await new Promise(resolve=>videoEncoder.addEventListener('dequeue',resolve,{once:true}));
+        while (videoEncoder.encodeQueueSize>3 && videoEncoder.state==='configured' && !failure && !this.canceled) {
+          await new Promise(resolve=>{
+            const done=()=>{
+              this._wakeDequeue=null;
+              videoEncoder.removeEventListener?.('dequeue',done);
+              resolve();
+            };
+            this._wakeDequeue=done;
+            videoEncoder.addEventListener('dequeue',done,{once:true});
+            if (failure || this.canceled || videoEncoder.state!=='configured' || videoEncoder.encodeQueueSize<=3) done();
+          });
           if (failure) throw failure;
+          this.check();
         }
         const now=performance.now();
         if (now-shown>120) {
@@ -368,9 +397,12 @@ export class Film {
         star:star.name,weapon:star.weapon.name,kills:star.kills,video:video.label,audio:audio?audio.label+' '+Math.round(audio.config.bitrate/1000)+'kbps':null,
         bitrate:video.config.bitrate,elapsed:(performance.now()-began)/1000};
     } finally {
+      this._wakeDequeue=null;
       for (const encoder of [videoEncoder,audioEncoder]) {
         try { if (encoder && encoder.state!=='closed') encoder.close(); } catch { /* Already closed. */ }
       }
+      world?.resetDynamicState?.();
+      renderer.restoreStaticRegions?.();
       renderer.fixedSize=saved.fixedSize;
       renderer.adaptive=saved.adaptive;
       renderer.scale=saved.scale;

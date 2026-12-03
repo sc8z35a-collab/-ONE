@@ -217,12 +217,33 @@ export class Abilities {
 
   enemiesView(team,atX) {
     const b=this.battle, z=zoneOf(atX), clk=b.clock;
-    const slot=((team<0?2:team)<<2)|z;
-    const cache=this._eCache ?? (this._eCache=Array.from({length:12},()=>[]));
-    const stamps=this._eStamps ?? (this._eStamps=new Float64Array(12).fill(-1));
-    if (stamps[slot]===clk) return cache[slot];
-    stamps[slot]=clk;
+    const teamIdx=team===0?0:team===1?1:team===2?2:3;
+    const slot=(teamIdx<<2)|z;
+    const cache=this._eCache ?? (this._eCache=Array.from({length:16},()=>[]));
+    const stamps=this._eStamps ?? (this._eStamps=new Float64Array(16).fill(-1));
+    const sigs=this._eSigs ?? (this._eSigs=new Int32Array(16).fill(-1));
+    const hzObj=b.hazards;
+    const sig=(b.actors.length)
+      | ((b.raiders.members.length&31)<<6)
+      | ((b.boss.active?1:0)<<11)
+      | ((hzObj?.goat?.active?1:0)<<12)
+      | ((hzObj?.heli?.active?1:0)<<13)
+      | (((hzObj?.snipers?.length??0)&31)<<14)
+      | (((hzObj?.rogueDrones?.length??0)&63)<<19);
     const list=cache[slot];
+    if (stamps[slot]===clk && sigs[slot]===sig) {
+      let w=0;
+      for (let i=0;i<list.length;i++) {
+        const e=list[i];
+        if ((e.down??0)>0 || e.active===false || e.ride || e.lift || zoneOf(e.x)!==z) continue;
+        if (w!==i) list[w]=e;
+        w++;
+      }
+      list.length=w;
+      return list;
+    }
+    stamps[slot]=clk;
+    sigs[slot]=sig;
     list.length=0;
     for (let i=0;i<b.actors.length;i++) {
       const other=b.actors[i];
@@ -234,8 +255,8 @@ export class Abilities {
         if (raider.active && !raider.ride && !raider.lift && zoneOf(raider.x)===z) list.push(raider);
       }
       if (b.boss.active && zoneOf(b.boss.x)===z) list.push(b.boss);
-      if (b.hazards) {
-        const hz=b.hazards.targetsView?b.hazards.targetsView(z):b.hazards.targets(atX);
+      if (hzObj) {
+        const hz=hzObj.targetsView?hzObj.targetsView(z):hzObj.targets(atX);
         for (let i=0;i<hz.length;i++) list.push(hz[i]);
       }
     }

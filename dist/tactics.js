@@ -20,7 +20,7 @@ const sectors=[
    [14,7],[21,20],[24,-11],[30,5],[37,-21],[41,-3],[37,22],
    [-57,-33],[-53,5],[-53,25],[-38,-36],[-19,-36],[0,-37],[19,-36],[38,-36],[56,-33],[54,7],[54,25],[-24,33],[24,33]]
 ];
-const valid=a=>a && a.down<=0 && !a.ride && !a.lift && (!(a.isBoss||a.isRaider) || a.active);
+const valid=a=>a && (a.down??0)<=0 && !a.ride && !a.lift && (!(a.isBoss||a.isRaider||a.isSniper||a.isRogueDrone||a.isHeli||a.isGoat) || a.active);
 const height=a=>a.isBoss?2.64:a.giant?1.49:a.swimming?.37:1.07;
 const tempo=5.10;
 

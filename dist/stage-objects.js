@@ -114,20 +114,29 @@ export class StageObjects {
   }
 
   snapshot() {
-    return Array.from(this.damage,([id,{hp,at,team}])=>[id,hp,at,team]);
+    const out=Array.from(this.damage,([id,{hp,at,team}])=>[id,hp,at,team]);
+    if (this.destruction) {
+      const dest=this.destruction.snapshot();
+      for (let i=0;i<dest.length;i++) out.push(dest[i]);
+    }
+    return out;
   }
 
   restore(rows=[]) {
     this.damage.clear();
     this.broken.fill(0);
     this.brokenCount=0;
-    for (const [id,hp,at,team] of rows) {
+    const destRows=[];
+    for (const row of rows) {
+      if (row && row[0]==='__dest__') {destRows.push(row);continue;}
+      const [id,hp,at,team]=row;
       const part=this.byId.get(id);
       if (part && Number.isFinite(hp) && hp>=0) {
         this.damage.set(id,{hp,at,team});
         if (hp===0) {this.broken[part._idx]=1;this.brokenCount++;}
       }
     }
+    if (this.destruction) this.destruction.restore(destRows);
   }
 
   intact(o) {
@@ -145,11 +154,12 @@ export class StageObjects {
       this.broken[o._idx]=1;
       this.brokenCount++;
       if (this.destruction) {
-        const s=this.destruction.registerStructure({
-          id:'stage-'+o.id,kind:'object',material:o.type==='glass'?'glass':o.type==='wood'?'wood':o.type==='clay'?'clay':'concrete',
+        const destId='stage-'+o.id;
+        this.destruction.registerStructure({
+          id:destId,kind:'object',material:o.type==='glass'?'glass':o.type==='wood'?'wood':o.type==='clay'?'clay':'concrete',
           x:o.x,y:o.y,z:o.z,w:o.w,h:o.h,d:o.d,yaw:o.yaw,tint:o.style.tint,matKind:o.type==='wood'?WOOD:2,hp:1
         });
-        this.destruction.applyInkImpact(hitPos?.[0]??o.x,hitPos?.[1]??o.y,hitPos?.[2]??o.z,impulse?.[0]??0,impulse?.[1]??2,impulse?.[2]??0,999,team,o.w+1);
+        this.destruction.collapseById(destId,hitPos?.[0]??o.x,hitPos?.[1]??o.y,hitPos?.[2]??o.z,impulse?.[0]??0,impulse?.[1]??2,impulse?.[2]??0,team);
       }
     }
   }

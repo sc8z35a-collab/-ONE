@@ -503,7 +503,7 @@ export class Hazards {
           if (ad>3.75 || Math.abs(a.y-iy)>3.4) continue;
           const falloff=clamp(1-.55*(ad/3.75),.42,1);
           const inv=1/Math.max(.3,ad);
-          b.stepActor(a,(a.x-ms.x)*inv*1.8,(a.z-ms.z)*inv*1.8);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,(a.x-ms.x)*inv*1.8,(a.z-ms.z)*inv*1.8);
           b.damage(a,58*falloff,shooter,[a.x,a.y+.9,a.z],'heli');
         }
       } else {
@@ -605,7 +605,7 @@ export class Hazards {
         const a=actors[i];
         if (a.down>0 || a.ride || a.lift || zoneOf(a.x)!==0) continue;
         if (a.x>=xMin && a.x<=xMax && a.y<yLim) {
-          b.stepActor(a,5.2*dt,0);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,5.2*dt,0);
           b.damage(a,145*dt,null,[a.x,a.y+.9,a.z],'drown');
         }
       }
@@ -614,7 +614,7 @@ export class Hazards {
         const a=raiders[i];
         if (!a.active || a.down>0 || a.ride || a.lift || zoneOf(a.x)!==0) continue;
         if (a.x>=xMin && a.x<=xMax && a.y<yLim) {
-          b.stepActor(a,5.2*dt,0);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,5.2*dt,0);
           b.damage(a,145*dt,null,[a.x,a.y+.9,a.z],'drown');
         }
       }
@@ -836,8 +836,10 @@ export class Hazards {
         if (b.clock-lastHit>=.75) {
           this.trainHits.set(a,b.clock);
           const side=lz>=0?1:-1;
-          b.stepActor(a,(rx*side*2.6+fx*2.0),(rz*side*2.6+fz*2.0));
-          a.vy=Math.max(a.vy??0,6.8);
+          if (!a.car && !(a.shield>0)) {
+            b.stepActor(a,(rx*side*2.6+fx*2.0),(rz*side*2.6+fz*2.0));
+            a.vy=Math.max(a.vy??0,6.8);
+          }
           b.damage(a,115,null,[a.x,a.y+.9,a.z],'trainBoss');
           b.burst([a.x,a.y+.9,a.z],-1,14,4.2);
         }
@@ -857,7 +859,7 @@ export class Hazards {
         const d=Math.hypot(a.x-noseX,a.z-noseZ);
         if (d<8.2 && Math.abs(a.y-tb.y)<3.8) {
           const inv=1/Math.max(.3,d);
-          b.stepActor(a,(a.x-noseX)*inv*2.2,(a.z-noseZ)*inv*2.2);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,(a.x-noseX)*inv*2.2,(a.z-noseZ)*inv*2.2);
           b.damage(a,64*(1-.45*(d/8.2)),null,[a.x,a.y+.9,a.z],'trainBoss');
         }
       }
@@ -918,7 +920,7 @@ export class Hazards {
       b.burst([g.x,g.y+1.2,g.z],-1,44,8.5);
       b.abilities.rings.push({x:g.x,y:fy+.08,z:g.z,r:14+nextPhase*4,team:1,until:b.clock+.75});
       for (const a of [...b.actors,...b.raiders.live()]) {
-        if (a.down>0 || a.ride || a.lift || zoneOf(a.x)!==0) continue;
+        if (a.down>0 || a.ride || a.lift || a.car || a.shield>0 || zoneOf(a.x)!==0) continue;
         const dx=a.x-g.x, dz=a.z-g.z, d=Math.hypot(dx,dz);
         if (d<14 && d>.1) b.stepActor(a,(dx/d)*2.8,(dz/d)*2.8);
       }
@@ -1088,7 +1090,7 @@ export class Hazards {
           if (d>3.9 || Math.abs(a.y-py)>3.2) continue;
           const nx=(a.x-g.x)/Math.max(.3,Math.hypot(a.x-g.x,a.z-g.z));
           const nz=(a.z-g.z)/Math.max(.3,Math.hypot(a.x-g.x,a.z-g.z));
-          b.stepActor(a,nx*2.8,nz*2.8);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,nx*2.8,nz*2.8);
           b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
         }
       }
@@ -1100,7 +1102,7 @@ export class Hazards {
         const dx=a.x-g.x, dz=a.z-g.z, d=Math.hypot(dx,dz);
         if (d>rad) continue;
         const inv=1/Math.max(.3,d);
-        b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
+        if (!a.car && !(a.shield>0)) b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
         b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
       }
     } else if (cast.kind==='barrage') {
@@ -1131,9 +1133,11 @@ export class Hazards {
         for (const a of targets) {
           const d=Math.hypot(a.x-bx,a.z-bz);
           if (d>4.1) continue;
-          a.vy=Math.max(a.vy??0,6.8);
           const inv=1/Math.max(.3,d);
-          b.stepActor(a,(a.x-bx)*inv*2.2,(a.z-bz)*inv*2.2);
+          if (!a.car && !(a.shield>0)) {
+            a.vy=Math.max(a.vy??0,6.8);
+            b.stepActor(a,(a.x-bx)*inv*2.2,(a.z-bz)*inv*2.2);
+          }
           b.damage(a,dmg,g,[a.x,a.y+1.0,a.z],'goat');
         }
       }
@@ -1146,7 +1150,7 @@ export class Hazards {
         const dx=a.x-g.x, dz=a.z-g.z, d=Math.hypot(dx,dz);
         if (d<11.5) {
           const inv=1/Math.max(.3,d);
-          b.stepActor(a,dx*inv*3.2,dz*inv*3.2);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,dx*inv*3.2,dz*inv*3.2);
           b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
         }
       }
@@ -1180,7 +1184,7 @@ export class Hazards {
             if (proj<1.5 || proj>GOAT_REACH) continue;
             const perp=Math.abs(ax*fz-az*fx);
             if (perp>2.35) continue;
-            b.stepActor(a,fx*1.4,fz*1.4);
+            if (!a.car && !(a.shield>0)) b.stepActor(a,fx*1.4,fz*1.4);
             b.damage(a,beamDmg,g,[a.x,a.y+.95,a.z],'goat');
           }
         }
@@ -1200,8 +1204,10 @@ export class Hazards {
           if (d>m.r+.35 || Math.abs(a.y-m.y)>4.0) continue;
           const falloff=clamp(1-.45*(d/(m.r+.35)),.52,1);
           const inv=1/Math.max(.3,d);
-          a.vy=Math.max(a.vy??0,6.4);
-          b.stepActor(a,(a.x-m.x)*inv*2.4,(a.z-m.z)*inv*2.4);
+          if (!a.car && !(a.shield>0)) {
+            a.vy=Math.max(a.vy??0,6.4);
+            b.stepActor(a,(a.x-m.x)*inv*2.4,(a.z-m.z)*inv*2.4);
+          }
           b.damage(a,dmg*falloff,g,[a.x,a.y+.9,a.z],'goat');
         }
       }
@@ -1214,7 +1220,7 @@ export class Hazards {
           const dx=cast.wx-a.x, dz=cast.wz-a.z, d=Math.hypot(dx,dz);
           if (d>cast.radius || d<.4) continue;
           const strength=clamp(1.25-d/cast.radius,.35,1.15);
-          b.stepActor(a,(dx/d)*pullSpeed*strength*dt,(dz/d)*pullSpeed*strength*dt);
+          if (!a.car && !(a.shield>0)) b.stepActor(a,(dx/d)*pullSpeed*strength*dt,(dz/d)*pullSpeed*strength*dt);
           if (d<7.5) b.damage(a,(36+g.phase*8)*dt,g,[a.x,a.y+.9,a.z],'goat');
         }
       } else if (!cast.imploded && now>=implodeAt) {
@@ -1228,8 +1234,10 @@ export class Hazards {
           const dx=a.x-cast.wx, dz=a.z-cast.wz, d=Math.hypot(dx,dz);
           if (d>blastR) continue;
           const inv=1/Math.max(.3,d);
-          a.vy=Math.max(a.vy??0,8.6);
-          b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
+          if (!a.car && !(a.shield>0)) {
+            a.vy=Math.max(a.vy??0,8.6);
+            b.stepActor(a,dx*inv*3.6,dz*inv*3.6);
+          }
           b.damage(a,dmg*clamp(1-.45*(d/blastR),.55,1),g,[a.x,a.y+.9,a.z],'goat');
         }
       }
@@ -1249,8 +1257,10 @@ export class Hazards {
           if (Math.abs(d-r)<2.8 && a.y<fl+2.5) {
             this._goatNovaHits.add(key);
             const inv=1/Math.max(.3,d);
-            b.stepActor(a,dx*inv*2.8,dz*inv*2.8);
-            a.vy=Math.max(a.vy??0,5.2);
+            if (!a.car && !(a.shield>0)) {
+              b.stepActor(a,dx*inv*2.8,dz*inv*2.8);
+              a.vy=Math.max(a.vy??0,5.2);
+            }
             b.damage(a,dmg,g,[a.x,a.y+.9,a.z],'goat');
           }
         }
@@ -1316,7 +1326,7 @@ export class Hazards {
     for (const a of targets) {
       const dx=a.x-g.x, dz=a.z-g.z, d=Math.hypot(dx,dz);
       if (d<3.2 && d>.05) {
-        b.stepActor(a,(dx/d)*4.5*dt,(dz/d)*4.5*dt);
+        if (!a.car && !(a.shield>0)) b.stepActor(a,(dx/d)*4.5*dt,(dz/d)*4.5*dt);
         b.damage(a,(22+g.phase*5)*dt,g,[a.x,a.y+.9,a.z],'goat');
       }
     }
@@ -1342,6 +1352,15 @@ export class Hazards {
   snapshot(zone,mergeStairs=false) {
     const near=x=>{const l=zoneOf(x); return l===zone || mergeStairs && l<2;};
     const g=this.goat, tb=this.trainBoss, h=this.heli;
+    let goatCast=null;
+    if (g.active && near(g.x) && g.cast) {
+      const c=g.cast;
+      goatCast={...c};
+      if (c.points) goatCast.points=c.points.map(p=>[p[0],p[1],p[2]]);
+      if (c.meteors) goatCast.meteors=c.meteors.map(m=>({...m}));
+      if (c.bolts) goatCast.bolts=c.bolts.map(p=>[p[0],p[1],p[2]]);
+      if (c.waves) goatCast.waves=c.waves.slice();
+    }
     const out={
       alert:this.alert,alertUntil:this.alertUntil,
       rain:this.rain.active,
@@ -1353,9 +1372,10 @@ export class Hazards {
         yaw:Math.round((tb.yaw??0)*100)/100,pitch:Math.round((tb.pitch??0)*100)/100}:null,
       goat:g.active?{active:true,name:g.name,hp:Math.round(g.hp*100)/100,maxHp:g.maxHp,phase:g.phase,
         x:Math.round(g.x*100)/100,y:Math.round(g.y*100)/100,z:Math.round(g.z*100)/100,yaw:Math.round(g.yaw*100)/100,
-        cast:near(g.x)?g.cast:null}:null,
+        cast:goatCast}:null,
       snipers:this.snipers.filter(s=>s.active && near(s.x)).map(s=>({
-        id:s.id,x:s.x,y:s.y,z:s.z,yaw:s.yaw,pitch:s.pitch,hp:s.hp,maxHp:s.maxHp,aim:s.aim,targetPos:s.targetPos,flash:s.flash,recoil:s.recoil,active:true
+        id:s.id,x:s.x,y:s.y,z:s.z,yaw:s.yaw,pitch:s.pitch,hp:s.hp,maxHp:s.maxHp,aim:s.aim,
+        targetPos:s.targetPos?[s.targetPos[0],s.targetPos[1],s.targetPos[2]]:null,flash:s.flash,recoil:s.recoil,active:true
       })),
       rogueDrones:this.rogueDrones.filter(d=>d.active && near(d.x)).map(d=>({
         id:d.id,x:d.x,y:d.y,z:d.z,yaw:d.yaw,hp:d.hp,maxHp:d.maxHp,flash:d.flash,aim:d.aim,active:true
@@ -1385,8 +1405,8 @@ export class Hazards {
     this.heli=data.heli?{...this.heli,...data.heli}:{...this.heli,active:false};
     this.missiles=Array.isArray(data.missiles)?data.missiles.map((m,i)=>({id:i,x:m[0],y:m[1],z:m[2],vx:m[3],vy:m[4],vz:m[5]})):[];
     this.goat=data.goat?{...this.goat,...data.goat}:{...this.goat,active:false,cast:null};
-    this.snipers=data.snipers??[];
-    this.rogueDrones=data.rogueDrones??[];
+    this.snipers=(data.snipers??[]).map(s=>({...s,isSniper:true}));
+    this.rogueDrones=(data.rogueDrones??[]).map(d=>({...d,isRogueDrone:true}));
   }
 
   checkpoint() {
@@ -1442,7 +1462,7 @@ export class Hazards {
     }
     if (data.rain) this.rain={...data.rain};
     if (data.tsunami) this.tsunami={...data.tsunami};
-    if (data.underFlood) this.underFlood={...this.underFlood};
+    if (data.underFlood) this.underFlood={...this.underFlood,...data.underFlood};
     if (data.trainBoss) this.trainBoss={...data.trainBoss};
     if (data.heli) this.heli={...this.heli,...structuredClone(data.heli),weapon:HELI_MISSILE_WEAPON};
     this.missiles=structuredClone(data.missiles??[]);

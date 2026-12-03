@@ -852,9 +852,9 @@ void main(){
   if (relief>0. && px<.03) {
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float area=dot(sdpx,r1);
-    n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+    if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
   }
-  if ((kind==1 || kind==15) && ng.y>.48 && (kind==15 || vPos.y>-.055)) {
+  if ((kind==1 || kind==15 || kind==22) && ng.y>.48 && (kind==15 || vPos.y>-.055)) {
     vec2 inkUV=(vPos.xz/uInkBounds+1.)*.5;
     if (all(greaterThan(inkUV,vec2(0))) && all(lessThan(inkUV,vec2(1)))) {
       vec4 inkProbe=texture(uInk,vec3(inkUV,vSlots.w));
@@ -1101,9 +1101,9 @@ void main(){
   if (relief>0. && px<.03) {
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float area=dot(sdpx,r1);
-    n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+    if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
   }
-  if ((kind==1 || kind==15) && ng.y>.48 && (kind==15 || vPos.y>floorY-.055)) {
+  if ((kind==1 || kind==15 || kind==22) && ng.y>.48 && (kind==15 || vPos.y>floorY-.055)) {
     float lyr=vSlots.w;
     bool cabinInk=lyr>4.5, lowerInk=lyr>=1.5 && lyr<3.5;
     float originX=cabinInk?(lyr>5.5?uRailCabinX:uCabinX):lowerInk?uUnderX:0.;
@@ -2158,7 +2158,7 @@ void main(){
     if (relief>0. && px<.03 && !discEdge) {
       vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
       float area=dot(sdpx,r1);
-      n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+      if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
     }
 #endif
   } else {
@@ -2480,7 +2480,7 @@ void main(){
     if (relief>0. && px<.03 && !discEdge) {
       vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
       float area=dot(sdpx,r1);
-      n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+      if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
     }
   }
 
@@ -2910,10 +2910,10 @@ void main(){
   if (relief>0. && px<.03 && !discEdge) {
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float area=dot(sdpx,r1);
-    n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+    if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
   }
 #endif
-  if (kind==1 && ng.y>.48 && vPos.y>-.055) {
+  if ((kind==1 || kind==22) && ng.y>.48 && vPos.y>-.055) {
     vec2 inkUV=(vPos.xz/uInkBounds+1.)*.5;
     if (all(greaterThan(inkUV,vec2(0))) && all(lessThan(inkUV,vec2(1)))) {
       int lowMeta=int(g1.a*255.+.5)&15;
@@ -3489,7 +3489,7 @@ void main(){
   if (relief>0. && px<.03 && !discEdge) {
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float area=dot(sdpx,r1);
-    n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+    if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
   }
   float inked=0.;
   if ((kind==5 || kind==15) && ng.y>.48 && (kind==15 || vPos.y>-.055)) {
@@ -3994,7 +3994,7 @@ void main(){
   if (relief>0. && px<.03) {
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float area=dot(sdpx,r1);
-    n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+    if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
   }
 #endif
   float inked=0.;
@@ -5097,7 +5097,7 @@ void main(){
   if (relief>0. && px<.03) {
     vec3 r1=cross(sdpy,ng), r2=cross(ng,sdpx);
     float area=dot(sdpx,r1);
-    n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
+    if (abs(area)>1e-10) n=normalize(abs(area)*n-sign(area)*(surfSlope.x*r1+surfSlope.y*r2));
   }
 
   // ---------- liquid ink on paintable floors ----------
@@ -5608,7 +5608,8 @@ void main(){
       bool useU=abs(zU-zC)<abs(zC-zD);
       float zY=uDepthAB.x/(uDepthAB.y-(useU?zU:zD));
       vec3 dY=vRay*(useU?(zY-zView):(zView-zY))+pxDY*zY;
-      vec3 N=normalize(cross(dX,dY));
+      vec3 cr=cross(dX,dY);
+      vec3 N=dot(cr,cr)>1e-12?normalize(cr):vec3(0.,1.,0.);
       if (dot(N,V)<0.) N=-N;
       float ign=hash12(gl_FragCoord.xy+fract(uTime*11.7)*vec2(173.,293.));
       // Pixel-scaled homogeneous UVZ origin with zero mat4 multiply (clip.w == zView exactly).
@@ -6017,7 +6018,7 @@ void main(){
   }
 
   float ndl=max(dot(ng,uSun),0.);
-  vec3 daySun=vec3(.60,.63,.69)+vec3(.50,.45,.36)*ndl+.06*ng.y;
+  vec3 daySun=vec3(.60,.63,.69)+vec3(.50,.45,.36)*ndl*(1.-uRainLevel*.75)+.06*ng.y;
   vec3 stormSun=vec3(.18,.075,.08)+vec3(.24,.06,.05)*ndl+.02*ng.y;
   vec3 sunLight=mix(daySun,stormSun,uBossRage);
   vec3 roomLight=vec3(.74,.73,.70)+.16*ng.y;
@@ -6079,7 +6080,7 @@ void main(){
     }
   }
   float inked=0.;
-  if ((kind==1 || kind==15) && ng.y>.48) {
+  if ((kind==1 || kind==15 || kind==22) && ng.y>.48) {
     float lyr=vSlots.w;
     bool lowerInk=lyr>=1.5 && lyr<3.5, cabinInk=lyr>4.5;
     float inkFloor=cabinInk?uCabinY:lowerInk?uUnderY:0.;

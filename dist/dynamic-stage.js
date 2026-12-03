@@ -91,6 +91,9 @@ export class DynamicStage {
     // 7. Central Tectonic Turntable Ring (y=2.44 central deck rotates & lifts cover barriers)
     this.turntable={active:false,angle:0,omega:0.35,radius:4.55,y:2.44};
 
+    this.drains=[];
+    this._drainOwner=Symbol('dynStage');
+    this._hiddenSpecs=new Map();
     this._lastDrainSync=false;
     this._schedulePhase=-1;
   }
@@ -159,7 +162,9 @@ export class DynamicStage {
     this.alertUntil=0;
     this.manualOverride=false;
     this._schedulePhase=-1;
+    if (this._hiddenStatic.size>0) this.world?.resetDynamicState?.();
     this._hiddenStatic.clear();
+    this._hiddenSpecs.clear();
     for (const p of this.plates) {p.y=p.prevY=p.targetY=0;p.active=false;}
     Object.assign(this.highway,{active:false,progress:0,target:0,y:12.24,prevY:12.24});
     Object.assign(this.railIntrusion,{active:false,trackProgress:0,trackTarget:0,trainActive:false,s:0,dir:1,wait:0,pose:null});
@@ -198,6 +203,7 @@ export class DynamicStage {
       if (this.active || this.manualOverride) this.reset();
       return;
     }
+    const renderer=this.world?.r;
     this.active=!!snap.active;
     this.manualOverride=!!snap.manualOverride;
     this.clock=snap.clock??0;
@@ -210,10 +216,17 @@ export class DynamicStage {
       if (!p) return;
       if (Array.isArray(sp)) {p.y=p.prevY=sp[0]; p.active=!!sp[1];}
       else {p.y=p.prevY=sp.y; p.active=!!sp.active;}
+      if (Math.abs(p.y)>0.04) {
+        this._ensureStaticHidden(renderer,this.world,'plate-gnd-'+p.id,0,p.x0+0.4,p.x1-0.4,-0.3,0.1,p.z0+0.4,p.z1-0.4,true);
+      }
     });
     if (snap.highway) {
       if (Array.isArray(snap.highway)) Object.assign(this.highway,{active:!!snap.highway[0],progress:snap.highway[1],target:snap.highway[2],y:snap.highway[3],prevY:snap.highway[3]});
       else Object.assign(this.highway,{...snap.highway,prevY:snap.highway.y});
+      const hw=this.highway;
+      if (hw.progress>0.01) {
+        this._ensureStaticHidden(renderer,this.world,'highway-center',0,hw.x-hw.w*.6,hw.x+hw.w*.6,10.8,13.8,-2.5,2.5,true);
+      }
     }
     if (snap.rail) {
       if (Array.isArray(snap.rail)) Object.assign(this.railIntrusion,{active:!!snap.rail[0],trackProgress:snap.rail[1],trackTarget:snap.rail[2],trainActive:!!snap.rail[3],s:snap.rail[4],dir:snap.rail[5],wait:snap.rail[6]});
@@ -225,6 +238,10 @@ export class DynamicStage {
       if (!h) return;
       if (Array.isArray(sh)) Object.assign(h,{radius:sh[0],target:sh[1],active:!!sh[2]});
       else Object.assign(h,sh);
+      if (h.radius>0.2) {
+        this._ensureStaticHidden(renderer,this.world,'hole-gnd-'+h.id,0,h.x-h.maxRadius,h.x+h.maxRadius,-0.35,0.12,h.z-h.maxRadius,h.z+h.maxRadius,true);
+        this._ensureStaticHidden(renderer,this.world,'hole-ceil-'+h.id,1,h.ux-h.maxRadius,h.ux+h.maxRadius,-1.2,0.5,h.uz-h.maxRadius,h.uz+h.maxRadius,true);
+      }
     });
     this._syncSinkholeDrains();
     snap.buildings?.forEach((sb,i)=>{
@@ -234,8 +251,10 @@ export class DynamicStage {
       if (Array.isArray(sb)) Object.assign(b,{dx:sb[0],dz:sb[1],yaw:sb[2],p:sb[3],targetP:sb[4]});
       else Object.assign(b,{dx:sb.dx??0,dz:sb.dz??0,yaw:sb.yaw??0,p:sb.p??0,targetP:sb.targetP??0});
       if (detached) {
-        if (!b.detached) this._detachBuilding(b);
-        if (smooth(b.p)>0.01) b.shape=makeShape('box',b.x+b.dx,b.y,b.z+b.dz,b.w,b.h,b.d,b.kind,{yaw:b.yaw});
+        if (!b.detached) this._detachBuilding(b,renderer);
+        b.shape=smooth(b.p)>0.01?makeShape('box',b.x+b.dx,b.y,b.z+b.dz,b.w,b.h,b.d,b.kind,{yaw:b.yaw}):null;
+      } else {
+        b.shape=null;
       }
     });
     snap.walls?.forEach((sw,i)=>{
@@ -243,6 +262,7 @@ export class DynamicStage {
       if (!w) return;
       if (Array.isArray(sw)) Object.assign(w,{h:sw[0],prevH:sw[0],targetH:sw[1],telegraph:sw[2]});
       else Object.assign(w,{h:sw.h??0,prevH:sw.h??0,targetH:sw.targetH??0,telegraph:sw.telegraph??0});
+      w.shape=w.h>0.08?makeShape('box',w.x,w.h*.5,w.z,w.w,w.h,w.d,w.matKind,{yaw:w.yaw}):null;
     });
     if (snap.turntable) {
       if (Array.isArray(snap.turntable)) Object.assign(this.turntable,{active:!!snap.turntable[0],angle:snap.turntable[1]});
@@ -250,10 +270,10 @@ export class DynamicStage {
     }
   }
 
-  _detachBuilding(b,renderer=null) {
+  _detachBuilding(b,renderer=this.world?.r) {
     if (b.detached) return;
     b.detached=true;
-    this._ensureStaticHidden(renderer,this.world,'shift-bld-'+b.id,0,b.x-b.w*.65,b.x+b.w*.65,0.1,b.h+4,b.z-b.d*.65,b.z+b.d*.65);
+    this._ensureStaticHidden(renderer,this.world,'shift-bld-'+b.id,0,b.x-b.w*.65,b.x+b.w*.65,0.1,b.h+4,b.z-b.d*.65,b.z+b.d*.65,false);
   }
 
   // Trigger specific dynamic stage deformation (usable both dynamically & in direct tests).
@@ -323,24 +343,25 @@ export class DynamicStage {
   }
 
   _syncSinkholeDrains() {
-    // Keep STORM_DRAINS synchronized so FluidEngine drains surface water & boss black ink down open sinkholes too!
+    // Maintain per-world drain list for FluidEngine (zero cross-room leakage) while keeping
+    // STORM_DRAINS synchronized for direct inspection and cleaning up owned entries on close/reset.
+    const next=[];
+    const owner=this._drainOwner;
+    for (let i=STORM_DRAINS.length-1;i>=0;i--) {
+      if (STORM_DRAINS[i]._owner===owner) STORM_DRAINS.splice(i,1);
+    }
     for (const h of this.sinkholes) {
       const id='dyn-'+h.id;
-      const existing=STORM_DRAINS.findIndex(d=>d.id===id);
       if (h.radius>0.8) {
-        if (existing<0) {
-          STORM_DRAINS.push({
-            kind:'sinkhole',id,sx:h.x,sz:h.z,ux:h.ux,uz:h.uz,
-            radius:h.radius,area:Math.PI*h.radius*h.radius*0.45,cd:0.75
-          });
-        } else {
-          STORM_DRAINS[existing].radius=h.radius;
-          STORM_DRAINS[existing].area=Math.PI*h.radius*h.radius*0.45;
-        }
-      } else if (existing>=0) {
-        STORM_DRAINS.splice(existing,1);
+        const entry={
+          kind:'sinkhole',id,sx:h.x,sz:h.z,ux:h.ux,uz:h.uz,
+          radius:h.radius,area:Math.PI*h.radius*h.radius*0.45,cd:0.75,_owner:owner
+        };
+        next.push(entry);
+        STORM_DRAINS.push(entry);
       }
     }
+    this.drains=next;
   }
 
   _updateSchedule(elapsed,battle) {
@@ -384,11 +405,13 @@ export class DynamicStage {
     }
   }
 
-  _ensureStaticHidden(renderer,world,id,zone,x0,x1,y0,y1,z0,z1) {
+  _ensureStaticHidden(renderer,world,id,zone,x0,x1,y0,y1,z0,z1,includeGround=false) {
     if (this._hiddenStatic.has(id)) return;
     this._hiddenStatic.add(id);
-    renderer?.hideStaticRegion?.(zone,x0,x1,y0,y1,z0,z1);
-    world?.disableRegion?.(zone,x0,x1,y0,y1,z0,z1);
+    this._hiddenSpecs.set(id,{zone,x0,x1,y0,y1,z0,z1,includeGround});
+    if (includeGround) renderer?.hideStaticRegion?.(zone,x0,x1,y0,y1,z0,z1,{includeGround:true});
+    else renderer?.hideStaticRegion?.(zone,x0,x1,y0,y1,z0,z1);
+    world?.disableRegion?.(zone,x0,x1,y0,y1,z0,z1,includeGround);
     if (world?.solids) {
       for (const s of world.solids) {
         if (!s || zoneOf(s.min[0])!==zone) continue;
@@ -400,6 +423,14 @@ export class DynamicStage {
     }
   }
 
+  replayHides(renderer) {
+    if (!renderer?.hideStaticRegion) return;
+    for (const spec of this._hiddenSpecs.values()) {
+      if (spec.includeGround) renderer.hideStaticRegion(spec.zone,spec.x0,spec.x1,spec.y0,spec.y1,spec.z0,spec.z1,{includeGround:true});
+      else renderer.hideStaticRegion(spec.zone,spec.x0,spec.x1,spec.y0,spec.y1,spec.z0,spec.z1);
+    }
+  }
+
   step(dt,battle=null) {
     if (dt<=0) return;
     this.clock+=dt;
@@ -408,7 +439,7 @@ export class DynamicStage {
 
     if (!this.active && !this.manualOverride) return;
 
-    const renderer=battle?.world?.r;
+    const renderer=battle?.world?.r ?? this.world?.r;
 
     // 1. Update hydraulic terrain elevation plates
     for (const p of this.plates) {
@@ -417,7 +448,7 @@ export class DynamicStage {
       p.y=mix(p.y,p.targetY,1-Math.exp(-dt*3.2));
       if (Math.abs(p.y)<0.005 && !p.active) p.y=0;
       if (Math.abs(p.y)>0.04) {
-        this._ensureStaticHidden(renderer,this.world,'plate-gnd-'+p.id,0,p.x0+0.4,p.x1-0.4,-0.3,0.1,p.z0+0.4,p.z1-0.4);
+        this._ensureStaticHidden(renderer,this.world,'plate-gnd-'+p.id,0,p.x0+0.4,p.x1-0.4,-0.3,0.1,p.z0+0.4,p.z1-0.4,true);
       }
     }
 
@@ -430,7 +461,7 @@ export class DynamicStage {
       else if (hw.progress>hw.target) hw.progress=Math.max(hw.target,hw.progress-rate);
       hw.y=mix(hw.yHigh,hw.yLow,smooth(hw.progress));
       if (hw.progress>0.01) {
-        this._ensureStaticHidden(renderer,this.world,'highway-center',0,hw.x-hw.w*.6,hw.x+hw.w*.6,10.8,13.8,-2.5,2.5);
+        this._ensureStaticHidden(renderer,this.world,'highway-center',0,hw.x-hw.w*.6,hw.x+hw.w*.6,10.8,13.8,-2.5,2.5,true);
       }
     }
 
@@ -466,8 +497,8 @@ export class DynamicStage {
       if (Math.abs(h.radius)<0.02 && goal===0) h.radius=0;
       if (Math.abs(before-h.radius)>0.08) drainsDirty=true;
       if (h.radius>0.2) {
-        this._ensureStaticHidden(renderer,this.world,'hole-gnd-'+h.id,0,h.x-h.maxRadius,h.x+h.maxRadius,-0.35,0.12,h.z-h.maxRadius,h.z+h.maxRadius);
-        this._ensureStaticHidden(renderer,this.world,'hole-ceil-'+h.id,1,h.ux-h.maxRadius,h.ux+h.maxRadius,-1.2,0.5,h.uz-h.maxRadius,h.uz+h.maxRadius);
+        this._ensureStaticHidden(renderer,this.world,'hole-gnd-'+h.id,0,h.x-h.maxRadius,h.x+h.maxRadius,-0.35,0.12,h.z-h.maxRadius,h.z+h.maxRadius,true);
+        this._ensureStaticHidden(renderer,this.world,'hole-ceil-'+h.id,1,h.ux-h.maxRadius,h.ux+h.maxRadius,-1.2,0.5,h.uz-h.maxRadius,h.uz+h.maxRadius,true);
       }
     }
     if (drainsDirty) this._syncSinkholeDrains();
@@ -483,7 +514,7 @@ export class DynamicStage {
       b.yaw=b.targetYaw*e;
       if (e>0.01 && !b.detached) {
         b.detached=true;
-        this._ensureStaticHidden(renderer,this.world,'shift-bld-'+b.id,0,b.x-b.w*.65,b.x+b.w*.65,0.1,b.h+4,b.z-b.d*.65,b.z+b.d*.65);
+        this._ensureStaticHidden(renderer,this.world,'shift-bld-'+b.id,0,b.x-b.w*.65,b.x+b.w*.65,0.1,b.h+4,b.z-b.d*.65,b.z+b.d*.65,false);
         // Disable matching static destructible record so shifted building owns its moved bounds cleanly.
         const ds=battle?.stage?.destruction?.byId?.get(b.baseId);
         if (ds && !ds.staticHidden) {ds.staticHidden=true;}
@@ -521,8 +552,18 @@ export class DynamicStage {
     if (battle?.actors) this.applyActorInteractions(battle,dt);
   }
 
+  _pushActor(battle,a,dx,dz) {
+    if (typeof battle?.stepActor==='function') {
+      battle.stepActor(a,dx,dz);
+      return;
+    }
+    const nx=a.x+dx, nz=a.z+dz;
+    if (!this.world?.blocked?.(nx,a.y,nz,a.radius??.38,a.height??1.7)) {a.x=nx;a.z=nz;}
+  }
+
   applyActorInteractions(battle,dt) {
-    const actors=battle.actors;
+    const raiders=battle.raiders?.live?.() ?? [];
+    const actors=raiders.length?[...battle.actors,...raiders]:battle.actors;
     for (const a of actors) {
       if (a.down>0 || a.car || a.ride || a.lift) continue;
       const zone=zoneOf(a.x);
@@ -540,7 +581,6 @@ export class DynamicStage {
         }
         const hw=this.highway;
         if (hw.progress>0.02 && a.x>=hw.x-hw.w*.5 && a.x<=hw.x+hw.w*.5 && a.z>=hw.z0 && a.z<=hw.z1) {
-          const dh=hw.y-hw.prevY;
           if (Math.abs(a.y-hw.prevY)<0.65 && a.y>=hw.prevY-0.5) {
             a.y=hw.y;
           }
@@ -558,10 +598,10 @@ export class DynamicStage {
                 const ox=(w.w*.5+0.42)-Math.abs(lx), oz=(w.d*.5+0.42)-Math.abs(lz);
                 if (ox<oz) {
                   const nx=lx>=0?ox:-ox;
-                  a.x+=nx*c; a.z-=nx*s;
+                  this._pushActor(battle,a,nx*c,-nx*s);
                 } else {
                   const nz=lz>=0?oz:-oz;
-                  a.x+=nz*s; a.z+=nz*c;
+                  this._pushActor(battle,a,nz*s,nz*c);
                 }
               }
             }
@@ -577,8 +617,8 @@ export class DynamicStage {
           const hw2=b.w*.5+0.45, hd2=b.d*.5+0.45;
           if (Math.abs(lx)<hw2 && Math.abs(lz)<hd2) {
             const ox=hw2-Math.abs(lx), oz=hd2-Math.abs(lz);
-            if (ox<oz) {const sx=lx>=0?ox:-ox; a.x+=sx*c; a.z-=sx*s;}
-            else {const sz=lz>=0?oz:-oz; a.x+=sz*s; a.z+=sz*c;}
+            if (ox<oz) {const sx=lx>=0?ox:-ox; this._pushActor(battle,a,sx*c,-sx*s);}
+            else {const sz=lz>=0?oz:-oz; this._pushActor(battle,a,sz*s,sz*c);}
           }
         }
         // Bidirectional Sinkhole Drop: Surface -> Underground B1!
@@ -589,7 +629,10 @@ export class DynamicStage {
             a.x=UNDER_X+a.x;
             a.y=UNDER_Y+6.1;
             a.vy=Math.min(a.vy,-2.5);
-            a.grounded=false;
+            a.airborne=true;
+            if (a.route) a.route=[];
+            a.travelGoal=null;
+            a.travelLine=null;
           }
         }
         // Intrusion Express Train impact & roof-surfing
@@ -602,15 +645,15 @@ export class DynamicStage {
             const roofY=pose.y+3.35;
             if (a.y>=pose.y+2.5 && a.y<=roofY+0.5) {
               a.y=roofY;
-              a.grounded=true;
-            } else if (a.y<pose.y+2.5 && a.y+1.6>pose.y) {
+              a.airborne=false;
+            } else if (a.y<pose.y+2.5 && a.y+1.6>pose.y && !(a.shield>0)) {
               // Knock aside + train damage
               const outSign=across>=0?1:-1;
-              a.x+=outSign*c*1.85;
-              a.z-=outSign*s*1.85;
+              this._pushActor(battle,a,outSign*c*1.85,-outSign*s*1.85);
               a.vx+=outSign*c*11+s*this.railIntrusion.dir*6;
               a.vz+=-outSign*s*11+c*this.railIntrusion.dir*6;
               a.vy=Math.max(a.vy,4.8);
+              a.airborne=true;
               battle.damage(a,26*Math.min(1,dt*12),null,[a.x,a.y+1,a.z],'car');
             }
           }
@@ -633,14 +676,17 @@ export class DynamicStage {
           if (dist<h.radius*0.82) {
             if (a.y<UNDER_Y+5.8) {
               a.vy=Math.max(a.vy??0,14.8);
-              a.grounded=false;
+              a.airborne=true;
               a.y+=a.vy*dt;
             }
             if (a.y>=UNDER_Y+5.8) {
               a.x=a.x-UNDER_X;
               a.y=0.45;
               a.vy=5.2;
-              a.grounded=false;
+              a.airborne=true;
+              if (a.route) a.route=[];
+              a.travelGoal=null;
+              a.travelLine=null;
             }
           }
         }
@@ -777,8 +823,10 @@ export class DynamicStage {
       test(makeShape('box',hw.x,hw.yHigh-.43,35.05,hw.w,.86,18.1,1,{}));
     }
     for (const p of this.plates) {
-      if (Math.abs(p.y)>0.04) {
-        test(makeShape('box',(p.x0+p.x1)*.5,p.y*.5-0.1,(p.z0+p.z1)*.5,p.x1-p.x0,Math.abs(p.y)+0.2,p.z1-p.z0,1,{}));
+      if (p.y>0.04) {
+        test(makeShape('box',(p.x0+p.x1)*.5,p.y*.5-0.1,(p.z0+p.z1)*.5,p.x1-p.x0,p.y+0.2,p.z1-p.z0,1,{}));
+      } else if (p.y<-0.04) {
+        test(makeShape('box',(p.x0+p.x1)*.5,p.y-0.15,(p.z0+p.z1)*.5,p.x1-p.x0,0.30,p.z1-p.z0,1,{}));
       }
     }
     if (!bestShape) return null;

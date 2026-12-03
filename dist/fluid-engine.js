@@ -83,6 +83,7 @@ class ShallowGrid {
     // 3-buffer active-row frontier for O(active) shallow-water stepping + zero-copy ping-pong swaps.
     this.rowActive=new Uint8Array(this.nz);
     this.nextRowActive=new Uint8Array(this.nz);
+    this.frontRowDirty=new Uint8Array(this.nz);
     this.backRowDirty=new Uint8Array(this.nz);
     this.hasActivity=false;
     this.openSkyIdx=null;
@@ -181,6 +182,7 @@ class ShallowGrid {
     this.fz.fill(0);
     this.rowActive.fill(0);
     this.nextRowActive.fill(0);
+    this.frontRowDirty.fill(0);
     this.backRowDirty.fill(0);
     this.hasActivity=false;
     this.totalWaterVolume=0;
@@ -277,7 +279,8 @@ class ShallowGrid {
     const hWater=this.hWater, hBoss=this.hBoss, ux=this.ux, uz=this.uz;
     const nhWater=this.nhWater, nhBoss=this.nhBoss, nux=this.nux, nuz=this.nuz;
     const bed=this.bed, fx=this.fx, fz=this.fz;
-    const rowActive=this.rowActive, nextRowActive=this.nextRowActive, backRowDirty=this.backRowDirty;
+    const rowActive=this.rowActive, nextRowActive=this.nextRowActive;
+    const frontRowDirty=this.frontRowDirty, backRowDirty=this.backRowDirty;
     const cellArea=DX*DX;
     const alpha=dt*INV_DX>0.06?0.06:dt*INV_DX;
     const halfInvDx=0.5*INV_DX;
@@ -291,6 +294,7 @@ class ShallowGrid {
 
     for (let iz=0;iz<nz;iz++) {
       const row=iz*nx;
+      if (rowActive[iz]) frontRowDirty[iz]=1;
       const run=rowActive[iz] || (iz>0 && rowActive[iz-1]) || (iz<nz-1 && rowActive[iz+1]);
       if (!run) {
         if (backRowDirty[iz]) {
@@ -299,13 +303,14 @@ class ShallowGrid {
           nhBoss.fill(0,row,end);
           nux.fill(0,row,end);
           nuz.fill(0,row,end);
+          backRowDirty[iz]=0;
         }
         nextRowActive[iz]=0;
         continue;
       }
       const iS=iz>0?row-nx:row;
       const iN=iz<nz-1?row+nx:row;
-      let rowWet=0;
+      let rowWet=0, rowWritten=0;
       let hw=hWater[row], hb=hBoss[row], h=hw+hb, bedC=bed[row], uxC=ux[row], uzC=uz[row];
       let hwW=hw, hbW=hb, hW=h, bedW=bedC, uxW=uxC, uzW=uzC;
       for (let ix=0;ix<nx;ix++) {
@@ -390,6 +395,7 @@ class ShallowGrid {
         fx[i]=0;
         fz[i]=0;
 
+        if (nextTot>0 || vx!==0 || vz!==0) rowWritten=1;
         if (nextTot>H_MIN) rowWet=1;
         sumW+=nextW;
         sumB+=nextB;
@@ -400,6 +406,7 @@ class ShallowGrid {
         hwW=hw; hbW=hb; hW=h; bedW=bedC; uxW=uxC; uzW=uzC;
         hw=hwE; hb=hbE; h=hE; bedC=bedE; uxC=uxE; uzC=uzE;
       }
+      backRowDirty[iz]=rowWritten;
       nextRowActive[iz]=rowWet;
       if (rowWet) nextAny=true;
     }
@@ -409,9 +416,10 @@ class ShallowGrid {
     this.hBoss=nhBoss; this.nhBoss=hBoss;
     this.ux=nux; this.nux=ux;
     this.uz=nuz; this.nuz=uz;
-    this.backRowDirty=rowActive;
+    this.frontRowDirty=backRowDirty;
+    this.backRowDirty=frontRowDirty;
     this.rowActive=nextRowActive;
-    this.nextRowActive=backRowDirty;
+    this.nextRowActive=rowActive;
     this.hasActivity=nextAny;
     this.totalWaterVolume=sumW*cellArea;
     this.totalBossVolume=sumB*cellArea;
@@ -428,46 +436,14 @@ export class FluidEngine {
     this.paint=paint;
     this.surface=new ShallowGrid(0,SURF_HALF_X,SURF_HALF_Z,0,world);
     this.underground=new ShallowGrid(UNDER_X,UNDER_HALF_X,UNDER_HALF_Z,1,world);
-    // Precompute exact storm-drain surface/underground indices and B1 radial injection kernels.
+    // Precompute exact static storm-drain surface/underground indices and B1 radial injection kernels.
     this._drains=[];
-    const cellArea=DX*DX;
+    this._dynDrainCache=new Map();
     for (let i=0;i<STORM_DRAINS.length;i++) {
       const drain=STORM_DRAINS[i];
-      const sIdx=this.surface.indexAtWorld(drain.sx,drain.sz);
-      const uIdx=this.underground.indexAtWorld(drain.ux,drain.uz);
-      if (sIdx<0 || uIdx<0) continue;
-      const g=this.underground, radius=drain.radius+1.2;
-      const lx=drain.ux-g.originX;
-      const minX=clamp(Math.floor((lx-radius+g.halfX)*INV_DX),0,g.nx-1);
-      const maxX=clamp(Math.floor((lx+radius+g.halfX)*INV_DX),0,g.nx-1);
-      const minZ=clamp(Math.floor((drain.uz-radius+g.halfZ)*INV_DX),0,g.nz-1);
-      const maxZ=clamp(Math.floor((drain.uz+radius+g.halfZ)*INV_DX),0,g.nz-1);
-      const r2=Math.max(radius*radius,DX*DX*.5), invR2=1/(r2*1.05);
-      const cells=[], weights=[], rows=new Set();
-      let wSum=0;
-      for (let iz=minZ;iz<=maxZ;iz++) {
-        const cz=-g.halfZ+(iz+.5)*DX-drain.uz;
-        for (let ix=minX;ix<=maxX;ix++) {
-          const cx=-g.halfX+(ix+.5)*DX-lx;
-          const d2=cx*cx+cz*cz;
-          if (d2<=r2) {
-            const w=1-d2*invR2;
-            cells.push(iz*g.nx+ix);
-            weights.push(w);
-            rows.add(iz);
-            wSum+=w;
-          }
-        }
-      }
-      const invSum=wSum>0?1/wSum:0;
-      this._drains.push({
-        sIdx, uIdx, cdArea:drain.cd*drain.area,
-        chuteDir:drain.kind==='stair'?(drain.sx<0?1:-1)*2.4:0,
-        cells:Int32Array.from(cells),
-        normW:Float32Array.from(weights,w=>w*invSum),
-        areaW:Float32Array.from(weights,w=>(w*invSum)/cellArea),
-        rows:Int32Array.from(rows)
-      });
+      if (drain.kind==='sinkhole') continue;
+      const built=this._buildDrainKernel(drain);
+      if (built) this._drains.push(built);
     }
     this.clock=0;
     this.bossRainRate=0;
@@ -486,9 +462,49 @@ export class FluidEngine {
     this._bossAccum=0;
   }
 
+  _buildDrainKernel(drain) {
+    const sIdx=this.surface.indexAtWorld(drain.sx,drain.sz);
+    const uIdx=this.underground.indexAtWorld(drain.ux,drain.uz);
+    if (sIdx<0 || uIdx<0) return null;
+    const cellArea=DX*DX;
+    const g=this.underground, radius=drain.radius+1.2;
+    const lx=drain.ux-g.originX;
+    const minX=clamp(Math.floor((lx-radius+g.halfX)*INV_DX),0,g.nx-1);
+    const maxX=clamp(Math.floor((lx+radius+g.halfX)*INV_DX),0,g.nx-1);
+    const minZ=clamp(Math.floor((drain.uz-radius+g.halfZ)*INV_DX),0,g.nz-1);
+    const maxZ=clamp(Math.floor((drain.uz+radius+g.halfZ)*INV_DX),0,g.nz-1);
+    const r2=Math.max(radius*radius,DX*DX*.5), invR2=1/(r2*1.05);
+    const cells=[], weights=[], rows=new Set();
+    let wSum=0;
+    for (let iz=minZ;iz<=maxZ;iz++) {
+      const cz=-g.halfZ+(iz+.5)*DX-drain.uz;
+      for (let ix=minX;ix<=maxX;ix++) {
+        const cx=-g.halfX+(ix+.5)*DX-lx;
+        const d2=cx*cx+cz*cz;
+        if (d2<=r2) {
+          const w=1-d2*invR2;
+          cells.push(iz*g.nx+ix);
+          weights.push(w);
+          rows.add(iz);
+          wSum+=w;
+        }
+      }
+    }
+    const invSum=wSum>0?1/wSum:0;
+    return {
+      sIdx, uIdx, cdArea:drain.cd*drain.area, radius:drain.radius,
+      chuteDir:drain.kind==='stair'?(drain.sx<0?1:-1)*2.4:0,
+      cells:Int32Array.from(cells),
+      normW:Float32Array.from(weights,w=>w*invSum),
+      areaW:Float32Array.from(weights,w=>(w*invSum)/cellArea),
+      rows:Int32Array.from(rows)
+    };
+  }
+
   reset() {
     this.surface.reset();
     this.underground.reset();
+    this._dynDrainCache.clear();
     this.clock=0;
     this.bossRainRate=0;
     this.weatherRainRate=0;
@@ -500,6 +516,7 @@ export class FluidEngine {
     this.meanWeberNumber=0;
     this.lastTsunamiPeakForce=0;
     this._paintAccum=0;
+    this._rainCursor=0.17;
     this._bossAccum=0;
   }
 
@@ -536,7 +553,7 @@ export class FluidEngine {
     if (paint) {
       const kineticScale=clamp(0.45+g.meanWaterDepth*4.5+g.maxSpeed*0.03,0.45,1.85);
       const washAmt=Math.min(.14,dt*.026*kineticScale);
-      paint.wash(3,washAmt,-SURF_HALF_X,SURF_HALF_X,-SURF_HALF_Z,SURF_HALF_Z);
+      paint.wash(ZONES[0].inkMask,washAmt,-SURF_HALF_X,SURF_HALF_X,-SURF_HALF_Z,SURF_HALF_Z);
     }
     return this.rainTerminalWater*rate*cellArea;
   }
@@ -599,7 +616,23 @@ export class FluidEngine {
     let totalBossFlux=0, totalWaterFlux=0;
     const sWater=surf.hWater, sBoss=surf.hBoss;
     const uWater=under.hWater, uBoss=under.hBoss, uFx=under.fx;
-    const drains=this._drains;
+    const dynDrains=this.world?.dynamicStage?.drains;
+    let drains=this._drains;
+    if (dynDrains && dynDrains.length) {
+      drains=this._drains.slice();
+      for (let i=0;i<dynDrains.length;i++) {
+        const d=dynDrains[i];
+        let cached=this._dynDrainCache.get(d.id);
+        if (!cached || Math.abs(cached.radius-d.radius)>0.15) {
+          cached=this._buildDrainKernel(d);
+          if (cached) this._dynDrainCache.set(d.id,cached);
+        }
+        if (cached) {
+          cached.cdArea=d.cd*d.area;
+          drains.push(cached);
+        }
+      }
+    }
 
     for (let d=0;d<drains.length;d++) {
       const dr=drains[d];
@@ -793,12 +826,12 @@ export class FluidEngine {
 
       if (paint) {
         const sweep=(t.speed||12.5)*dt;
-        paint.wash(3,1,t.x-sweep-wSpan*.55,t.x+wSpan*.5,-Infinity,Infinity);
+        paint.wash(ZONES[0].inkMask,1,t.x-sweep-wSpan*.55,t.x+wSpan*.5,-Infinity,Infinity);
       }
 
       if (battle?.actors) {
         for (const a of battle.actors) {
-          if (a.down>0 || zoneOf(a.x)!==0) continue;
+          if (a.down>0 || a.car || a.ride || a.lift || zoneOf(a.x)!==0) continue;
           const prof=this.tsunamiProfile(t,a.x);
           if (prof.depth>0.25 && a.y<prof.depth-0.35) {
             const subFraction=clamp((prof.depth-Math.max(0,a.y))/1.6,0,1);
@@ -806,17 +839,27 @@ export class FluidEngine {
             const accel=8.2*subFraction;
             a.vx+=relVx*Math.min(1,accel*dt);
             a.vy=Math.max(a.vy,subFraction*2.6);
-            a.grounded=false;
+            a.airborne=true;
           }
         }
       }
       if (battle?.vehicles?.cars) {
+        const limX=BOUNDS[0]-2.2;
         for (const car of battle.vehicles.cars) {
-          if (zoneOf(car.x)!==0) continue;
+          if (!car.alive || zoneOf(car.x)!==0) continue;
           const prof=this.tsunamiProfile(t,car.x);
           if (prof.depth>0.65 && car.y<prof.depth-0.4) {
             const impulse=prof.ux*dt*2.4;
-            car.x+=impulse;
+            const nx=clamp(car.x+impulse,-limX,limX);
+            if (!this.world?.blocked?.(nx,car.y+0.15,car.z,1.35,1.5) && !battle.stage?.blocked?.(nx,car.y+0.15,car.z,1.35,1.5)) {
+              car.x=nx;
+              if (this.world?.support) car.y=this.world.support(car.x,car.y+0.25,car.z).y;
+              if (car.driver) {
+                car.driver.x=car.x;
+                car.driver.y=car.y+0.25;
+                car.driver.z=car.z;
+              }
+            }
             car.vx=(car.vx??0)+prof.ux*dt*1.5;
           }
         }
